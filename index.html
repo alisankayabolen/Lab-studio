@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#0f1216">
+<title>Lab Studio</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="hrow">
+    <div class="ttl">
+      <h1 id="htitle">Lab Studio</h1>
+      <div class="sub" id="hsub">Lab asistanı</div>
+    </div>
+    <button class="iconbtn" id="btnSettings" onclick="showSettings()" aria-label="Ayarlar">⚙</button>
+  </div>
+</header>
+<main>
+  <div class="pane on" id="p-proto"></div>
+  <div class="pane" id="p-calc"></div>
+  <div class="pane" id="p-note"></div>
+  <div class="pane" id="p-img"></div>
+  <div class="pane" id="p-flow"></div>
+</main>
+<nav id="nav"></nav>
+<div id="sheet">
+  <div class="grabwrap">
+    <div class="grab"></div>
+    <button id="sheetback" onclick="navBack()">‹</button>
+    <button id="sheetclose" onclick="closeSheet()">✕</button>
+  </div>
+  <div id="sheetbody"></div>
+</div>
+<div id="toast"></div>
+<script src="lab-01.js"></script>
+<script src="lab-02.js"></script>
+<script src="lab-03.js"></script>
+<script src="lab-04.js"></script>
+<script src="lab-05.js"></script>
+<script src="lab-06.js"></script>
+<script src="lab-07.js"></script>
+<script src="lab-08.js"></script>
+<script src="lab-09.js"></script>
+<script src="lab-10.js"></script>
+</body>
+</html>
+
+/* servis işçisi: kendi sunucusunda çevrimdışı çalışma ve PWA kurulumu.
+   Artifact olarak açıldığında sw.js yok, kayıt sessizce başarısız olur. */
+if('serviceWorker' in navigator && location.protocol==='https:'){
+  window.addEventListener('load',function(){
+    navigator.serviceWorker.register('sw.js').catch(function(){});
+  });
+}
