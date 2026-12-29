@@ -1,5 +1,213 @@
 
 
+/* ---------------- qPCR arayüzü ---------------- */
+function renderQpcr(){
+  var el=anaTarget(); if(!el) return;
+  var h='<div style="padding:0 14px">';
+  h+='<div class="btnrow"><button class="btn sm ghost" onclick="qpSample()">'+T('Örnek veri')+
+     '</button><button class="btn sm ghost" onclick="showLearn(\'qpcr-ddct\')">'+T('Nasıl çalışır?')+'</button></div>';
+  h+='<textarea class="inp" id="qpRaw" rows="4" placeholder="'+
+     esc(T('Cihazın Ct tablosunu buraya yapıştırın. Sample / Target / Ct sütunları olsun; CSV, TSV ya da sekmeyle ayrılmış olabilir.'))+
+     '" oninput="QP.raw=this.value">'+esc(QP.raw)+'</textarea>';
+  h+='<div class="btnrow"><button class="btn sm" onclick="qpLoad()">'+T('Tabloyu oku')+'</button>'+
+     '<input type="file" class="inp" id="qpFile" accept=".csv,.tsv,.txt" onchange="qpFileLoad(this)"></div>';
+  if(QP.err) h+='<div class="err">'+esc(QP.err)+'</div>';
+
+  if(QP.rows.length){
+    var g=qpGroup(QP.rows), ss=qpSamples(g), ts=qpTargets(g);
+    h+='<div class="imgmeta">'+QP.rows.length+' '+T('kuyu')+' · '+ss.length+' '+T('örnek')+
+       ' · '+ts.length+' '+T('hedef')+(QP.sample?' <i class="tag warn">'+T('örnek veri')+'</i>':'')+'</div>';
+
+    h+='<label class="fl">'+T('Referans (housekeeping) gen')+'</label><div class="chips">';
+    ts.forEach(function(t){
+      h+='<button class="chip'+(QP.ref.indexOf(t)>=0?' on':'')+'" onclick="qpTogRef(\''+
+         esc(t).replace(/'/g,"\\'")+'\')">'+esc(t)+'</button>';
+    });
+    h+='</div>';
+
+    h+='<label class="fl">'+T('Kalibratör örnek (kat değişimi buna göre)')+'</label>';
+    h+='<select class="inp sm" onchange="QP.cal=this.value;qpRun();showQp()">'+
+       '<option value="">'+T('— seçin —')+'</option>'+
+       ss.map(function(s){
+         return '<option value="'+esc(s)+'"'+(QP.cal===s?' selected':'')+'>'+esc(s)+
+                (isNTC(s)?' ('+T('NTC gibi görünüyor')+')':'')+'</option>';
+       }).join('')+'</select>';
+
+    h+='<label class="sw"><input type="checkbox"'+(QP.useEff?' checked':'')+
+       ' onchange="QP.useEff=this.checked;qpRun();renderQpcr()"> '+
+       T('Primer verimini hesaba kat (Pfaffl)')+'</label>';
+    if(QP.useEff){
+      h+='<div class="note sm">'+T('Her hedef için standart eğriden hesapladığınız verimi girin (2 = %100). Boş bırakılan 2 sayılır.')+'</div>';
+      ts.forEach(function(t){
+        h+='<div class="row2"><label class="fl">'+esc(t)+'</label>'+
+           '<input class="inp sm" type="number" step="0.01" min="1" max="2.5" value="'+
+           (QP.eff[t]||'')+'" oninput="QP.eff[\''+esc(t).replace(/'/g,"\\'")+
+           '\']=this.value;qpRun();showQp()"></div>';
+      });
+    }
+    h+='<canvas id="qpCan" style="width:100%;border-radius:10px;margin-top:10px"></canvas>';
+  }
+  h+='<div id="qpOut" class="calcout"></div></div>';
+  el.innerHTML=h;
+  if(QP.rows.length){ qpRun(); showQp(); }
+}
+function qpTogRef(t){
+  var i=QP.ref.indexOf(t);
+  if(i>=0) QP.ref.splice(i,1); else QP.ref.push(t);
+  qpRun(); renderQpcr();
+}
+function qpLoad(){
+  try{
+    var r=qpParse(QP.raw);
+    QP.rows=r.rows; QP.wells=r.wells; QP.err=''; QP.sample=false;
+    QP.ref=[]; QP.cal='';
+    /* yaygın referans genleri otomatik işaretle */
+    var ts=qpTargets(qpGroup(QP.rows));
+    ts.forEach(function(t){
+      if(/^(gapdh|actb|b2m|hprt1?|rpl13a|tbp|ppia|18s|rn18s|ubc|sdha|ywhaz|pgk1)$/i.test(t.trim()))
+        QP.ref.push(t);
+    });
+    var ss=qpSamples(qpGroup(QP.rows)).filter(function(s){ return !isNTC(s); });
+    if(ss.length) QP.cal=ss[0];
+  }catch(e){ QP.err=e.message; QP.rows=[]; }
+  renderQpcr();
+}
+function qpFileLoad(inp){
+  var f=inp&&inp.files&&inp.files[0]; if(!f) return;
+  var r=new FileReader();
+  r.onload=function(){ QP.raw=String(r.result); qpLoad(); };
+  r.onerror=function(){ QP.err=T('Dosya okunamadı'); renderQpcr(); };
+  r.readAsText(f);
+}
+
+function showQp(){
+  var el=$('qpOut'); if(!el) return;
+  if(!QP.res){ el.innerHTML=QP.err?'':'<div class="note sm">'+T('Referans gen ve kalibratör seçin.')+'</div>'; qpChart(); return; }
+  var R=QP.res,h='';
+  if(!R.rows.length) h+='<div class="note warn">'+T('Hesaplanacak hedef kalmadı — tüm genleri referans seçmiş olabilirsiniz.')+'</div>';
+  R.targets.forEach(function(t){
+    var rs=R.rows.filter(function(x){ return x.t===t; });
+    if(!rs.length) return;
+    h+='<div class="lanerow" style="margin-top:8px"><b>'+esc(t)+'</b><span>'+T('kat değişimi')+'</span></div>';
+    rs.forEach(function(x){
+      if(x.fold==null){
+        h+='<div class="lanerow"><span>'+esc(trunc(x.s,18))+'</span><span class="tag warn">'+
+           T('çoğalma yok')+'</span></div>';
+        return;
+      }
+      h+='<div class="lanerow"><span>'+esc(trunc(x.s,18))+
+         (x.s===QP.cal?' <i class="tag">'+T('kalibratör')+'</i>':'')+'</span>'+
+         '<span>'+num(x.fold,3)+(x.n>1?' <small>('+num(x.lo,2)+'–'+num(x.hi,2)+')</small>':'')+'</span></div>';
+    });
+  });
+  if(R.warn.length){
+    h+='<div class="lanerow" style="margin-top:10px"><b>'+T('Uyarılar')+'</b></div>';
+    R.warn.slice(0,12).forEach(function(w){ h+='<div class="note warn sm">'+esc(w)+'</div>'; });
+    if(R.warn.length>12) h+='<div class="note sm">+'+(R.warn.length-12)+' '+T('uyarı daha')+'</div>';
+  }
+  h+='<button class="btn sm ghost" onclick="qpToNote()">'+T('Deftere yaz')+'</button>';
+  el.innerHTML=h;
+  qpChart();
+}
+
+/* log2 ekseninde kat değişimi çubukları + hata çubuğu */
+function qpChart(){
+  var c=$('qpCan'); if(!c) return;
+  var R=QP.res;
+  var dpr=Math.min(window.devicePixelRatio||1,2.5);
+  var cssW=c.clientWidth||340;
+  var rows=R?R.rows.filter(function(x){ return x.fold!=null; }):[];
+  var cssH=rows.length?Math.max(150,Math.min(360,52+rows.length*26)):120;
+  c.width=Math.round(cssW*dpr); c.height=Math.round(cssH*dpr); c.style.height=cssH+'px';
+  var x=c.getContext('2d');
+  x.setTransform(dpr,0,0,dpr,0,0);
+  x.clearRect(0,0,cssW,cssH);
+  if(!rows.length){
+    x.fillStyle='#8b93a3'; x.font='12px -apple-system,system-ui,sans-serif';
+    x.textAlign='center'; x.fillText(T('Grafik için önce seçimleri tamamlayın'),cssW/2,cssH/2);
+    return;
+  }
+  var L=92,Rm=12,Tm=10,Bm=26,w=cssW-L-Rm,h=cssH-Tm-Bm;
+  /* log2 ölçek, simetrik */
+  var mx=1;
+  rows.forEach(function(r){ mx=Math.max(mx,Math.abs(Math.log(r.hi||r.fold)/Math.LN2),
+                                          Math.abs(Math.log(r.lo||r.fold)/Math.LN2)); });
+  mx=Math.max(1,Math.ceil(mx));
+  var px=function(v){ return L+((Math.log(v)/Math.LN2)+mx)/(2*mx)*w; };
+  /* ızgara */
+  x.font='9px -apple-system,system-ui,sans-serif'; x.textAlign='center';
+  for(var k=-mx;k<=mx;k++){
+    var gx=px(Math.pow(2,k));
+    x.strokeStyle=(k===0?'#4a5160':'#232833'); x.lineWidth=k===0?1.4:1;
+    x.beginPath(); x.moveTo(gx,Tm); x.lineTo(gx,Tm+h); x.stroke();
+    x.fillStyle='#8b93a3';
+    x.fillText(k===0?'1':(k>0?Math.pow(2,k)+'':'1/'+Math.pow(2,-k)),gx,Tm+h+14);
+  }
+  var bh=Math.min(16,h/rows.length-6);
+  rows.forEach(function(r,i){
+    var cy=Tm+(i+0.5)*(h/rows.length);
+    var x0=px(1), x1=px(r.fold);
+    x.fillStyle=r.fold>=1?'rgba(126,231,135,.55)':'rgba(255,138,128,.55)';
+    x.fillRect(Math.min(x0,x1),cy-bh/2,Math.abs(x1-x0),bh);
+    if(r.n>1&&r.lo&&r.hi){
+      x.strokeStyle='#cdd5e0'; x.lineWidth=1.2;
+      x.beginPath();
+      x.moveTo(px(r.lo),cy); x.lineTo(px(r.hi),cy);
+      x.moveTo(px(r.lo),cy-4); x.lineTo(px(r.lo),cy+4);
+      x.moveTo(px(r.hi),cy-4); x.lineTo(px(r.hi),cy+4);
+      x.stroke();
+    }
+    x.fillStyle='#cdd5e0'; x.textAlign='right'; x.font='10px -apple-system,system-ui,sans-serif';
+    x.fillText(trunc(r.s+' · '+r.t,16),L-6,cy+3.5);
+    x.textAlign='center'; x.font='9px -apple-system,system-ui,sans-serif';
+  });
+}
+
+function qpToNote(){
+  if(!QP.res) return;
+  var R=QP.res,L=[];
+  L.push(T('Referans')+': '+QP.ref.join(', ')+' · '+T('Kalibratör')+': '+QP.cal+
+         ' · '+(QP.useEff?T('Pfaffl (verim düzeltmeli)'):T('ΔΔCt (verim 2 kabul edildi)')));
+  if(QP.sample) L.push('⚠ '+T('ÖRNEK VERİ — uygulamanın ürettiği sentetik tablo, gerçek ölçüm değil.'));
+  L.push('');
+  R.targets.forEach(function(t){
+    L.push('## '+t);
+    R.rows.filter(function(x){ return x.t===t; }).forEach(function(x){
+      if(x.fold==null){ L.push('- '+x.s+': '+T('çoğalma yok')); return; }
+      L.push('- '+x.s+': '+num(x.fold,3)+'×'+(x.n>1?'  ('+num(x.lo,2)+'–'+num(x.hi,2)+')':'')+
+             '  ΔΔCt '+num(x.ddct,3)+'  n='+x.n);
+    });
+    L.push('');
+  });
+  if(R.warn.length){ L.push('## '+T('Uyarılar')); R.warn.forEach(function(w){ L.push('- '+w); }); }
+  var note={id:uid(), at:Date.now(), kind:'qpcr',
+            title:'qPCR · '+QP.ref.join('/')+' → '+trunc(QP.cal,12), body:L.join('\n')};
+  var c=$('qpCan');
+  try{ if(c) note.img=c.toDataURL('image/jpeg',0.85); }catch(e){}
+  Store.put('notes',note).then(function(){ toast(T('Deftere yazıldı')); repaintNotes(); },
+    function(){ toast(T('Kaydedilemedi — yer dolmuş olabilir')); });
+}
+
+/* örnek tablo: 3 örnek × 2 hedef + GAPDH, 3 teknik tekrar, bir NTC */
+function qpSample(){
+  var r=rng(777),g=gaussOf(r),L=['Well,Sample Name,Target Name,Ct'];
+  var plan=[['Kontrol','GAPDH',18.4],['Kontrol','IL6',24.9],['Kontrol','TNF',26.1],
+            ['siRNA-1','GAPDH',18.6],['siRNA-1','IL6',27.8],['siRNA-1','TNF',26.3],
+            ['siRNA-2','GAPDH',18.5],['siRNA-2','IL6',29.1],['siRNA-2','TNF',26.0],
+            ['NTC','GAPDH',null],['NTC','IL6',null],['NTC','TNF',null]];
+  var w=1;
+  plan.forEach(function(p){
+    for(var k=0;k<3;k++){
+      var v=p[2]==null?'Undetermined':(p[2]+g()*0.12).toFixed(2);
+      L.push('A'+(w++)+','+p[0]+','+p[1]+','+v);
+    }
+  });
+  QP.raw=L.join('\n');
+  qpLoad();
+  QP.sample=true;
+  renderQpcr();
+}
+
 /* ==================================================================
    KOMPANZASYON MATRİSİ — tek-boyalı kontrol dosyalarından
    Her kontrol tüpünde o boyanın negatif ve pozitif popülasyonu ayrılır;
@@ -1076,195 +1284,4 @@ function gaussOf(r){
 function sampleSet(t,name){
   imgSet({w:t.w,h:t.h,gray:t.gray,max:65535,bits:16,sat:0,linear:true});
   IMG.name=name; IMG.sample=true;      /* imgSet sıfırlar, sonra işaretle */
-}
-
-/* ---------- koloni plakası ---------- */
-function sampleColony(){
-  var W=720,H=720,r=rng(20251216),g=gaussOf(r);
-  var im=new Float32Array(W*H),cx=W/2,cy=H/2,R=W*0.70,x,y,i;
-  /* kırpılmış plaka fotoğrafı gibi: sert kenar yok, yalnız yumuşak vinyet.
-     Sert kenar koyarsak halka parçalanıp onlarca sahte koloni sayılıyor. */
-  for(y=0;y<H;y++) for(x=0;x<W;x++){
-    var dx=(x-cx)/R,dy=(y-cy)/R;
-    im[y*W+x]=50000-11000*(dx*dx+dy*dy);
-  }
-  /* koloniler: arka plandan koyu gauss çukurları */
-  var put=[],tries=0,n=0;
-  function place(px,py,rad,dep){
-    var x0=Math.max(0,(px-rad*3)|0),x1=Math.min(W,(px+rad*3)|0);
-    var y0=Math.max(0,(py-rad*3)|0),y1=Math.min(H,(py+rad*3)|0);
-    for(var yy=y0;yy<y1;yy++) for(var xx=x0;xx<x1;xx++){
-      var ddx=xx-px,ddy=yy-py,dd=(ddx*ddx+ddy*ddy)/(rad*rad);
-      im[yy*W+xx]-=dep*Math.exp(-dd*1.4);
-    }
-  }
-  while(n<84&&tries<4000){
-    tries++;
-    var px=34+r()*(W-68),py=34+r()*(H-68),rad=5+r()*6.5;
-    var clash=false;
-    for(i=0;i<put.length;i++){
-      var q=put[i],dd=Math.hypot(px-q[0],py-q[1]);
-      if(dd<(rad+q[2])*1.35){ clash=true; break; }
-    }
-    if(clash) continue;
-    place(px,py,rad,22000+r()*9000);
-    put.push([px,py,rad]); n++;
-  }
-  /* üç değen çift — ayırma eşiğini denemek için */
-  for(i=0;i<3&&i<put.length;i++){
-    var p=put[i*7%put.length];
-    place(p[0]+p[2]*1.5,p[1]+p[2]*0.5,p[2]*0.92,24000);
-    n++;
-  }
-  for(i=0;i<W*H;i++){
-    im[i]+=g()*700;
-    if(im[i]<0)im[i]=0; if(im[i]>65535)im[i]=65535;
-  }
-  SAMPLE.img='colony'; SAMPLE.n=n;
-  sampleSet({w:W,h:H,gray:im},'ornek_koloni.tif');
-  COL.inv=true; COL.bgR=40; COL.thOff=0; COL.minA=8;
-  COL.add=[]; COL.off={};
-  runColony(); renderImg();
-}
-
-/* ---------- agaroz jel ---------- */
-function sampleGel(){
-  var W=640,H=400,r=rng(424242),g=gaussOf(r);
-  var im=new Float32Array(W*H),x,y,i;
-  for(y=0;y<H;y++) for(x=0;x<W;x++)
-    im[y*W+x]=57000-5000*Math.abs(x/W-0.5)*2-2500*(y/H);   /* hafif eşit olmayan zemin */
-  /* 4 kulvar; 1. kulvar merdiven */
-  var lanes=[
-    [[0.10,9000,7],[0.20,11000,7],[0.31,14000,8],[0.44,12000,8],[0.58,10000,9],[0.74,8000,10]],
-    [[0.27,30000,9],[0.55,9000,8]],
-    [[0.27,17000,9],[0.55,21000,8]],
-    [[0.27,6000,9],[0.55,31000,8]]
-  ];
-  lanes.forEach(function(bands,li){
-    var cxl=(li+0.5)/4*W;
-    bands.forEach(function(b){
-      var cyl=0.08*H+b[0]*H*0.82, dep=b[1], sg=b[2];
-      /* kulvar ortasına doğru hafif gülümseme */
-      cyl+=Math.abs(li-1.5)*4;
-      for(y=Math.max(0,(cyl-sg*4)|0);y<Math.min(H,(cyl+sg*4)|0);y++)
-        for(x=Math.max(0,(cxl-52)|0);x<Math.min(W,(cxl+52)|0);x++){
-          var dy=(y-cyl)/sg, dx=(x-cxl)/42;
-          im[y*W+x]-=dep*Math.exp(-dy*dy)*Math.exp(-Math.pow(dx,6));
-        }
-    });
-  });
-  for(i=0;i<W*H;i++){
-    im[i]+=g()*450;
-    if(im[i]<0)im[i]=0; if(im[i]>65535)im[i]=65535;
-  }
-  SAMPLE.img='gel';
-  sampleSet({w:W,h:H,gray:im},'ornek_jel.tif');
-  GEL.lanes=4; GEL.vert=true; GEL.inv=true; GEL.bgR=25; GEL.norm=0;
-  GEL.box={x:W*0.04,y:H*0.05,w:W*0.92,h:H*0.90};
-  runGel(); renderImg();
-}
-
-/* ---------- floresan: pozitif kanal + toplam kanal ---------- */
-function sampleFlu(){
-  var W=600,H=600,r=rng(31337),g=gaussOf(r);
-  var pos=new Float32Array(W*H),tot=new Float32Array(W*H),i;
-  for(i=0;i<W*H;i++){ pos[i]=900; tot[i]=1200; }
-  var cells=[],k;
-  for(k=0;k<150;k++){
-    var px=20+r()*(W-40),py=20+r()*(H-40),rad=8+r()*5;
-    var clash=false;
-    for(i=0;i<cells.length;i++)
-      if(Math.hypot(px-cells[i][0],py-cells[i][1])<(rad+cells[i][2])*1.1){clash=true;break;}
-    if(clash) continue;
-    cells.push([px,py,rad,r()<0.34]);       /* üçte biri GFP pozitif */
-  }
-  function blob(buf,px,py,rad,amp){
-    var x0=Math.max(0,(px-rad*3)|0),x1=Math.min(W,(px+rad*3)|0);
-    var y0=Math.max(0,(py-rad*3)|0),y1=Math.min(H,(py+rad*3)|0);
-    for(var yy=y0;yy<y1;yy++) for(var xx=x0;xx<x1;xx++){
-      var dx=xx-px,dy=yy-py;
-      buf[yy*W+xx]+=amp*Math.exp(-(dx*dx+dy*dy)/(rad*rad)*1.3);
-    }
-  }
-  cells.forEach(function(c){
-    blob(tot,c[0],c[1],c[2],16000+r()*6000);              /* hepsi toplam kanalda */
-    if(c[3]) blob(pos,c[0],c[1],c[2]*0.85,14000+r()*12000); /* pozitifler GFP'de */
-  });
-  /* iki yalancı benek: hücreye denk gelmeyen kir — örtüşme uyarısını göstersin */
-  blob(pos,70,540,5,18000); blob(pos,540,60,4.5,16000);
-  for(i=0;i<W*H;i++){
-    pos[i]+=g()*420; tot[i]+=g()*500;
-    if(pos[i]<0)pos[i]=0; if(tot[i]<0)tot[i]=0;
-  }
-  SAMPLE.img='flu'; SAMPLE.cells=cells.length;
-  SAMPLE.cellsPos=cells.filter(function(c){return c[3];}).length;
-  sampleSet({w:W,h:H,gray:pos},'ornek_gfp.tif');
-  FLU.thOff=0; FLU.bgR=30; FLU.minA=12; FLU.tMode='fluo'; FLU.tTh=0; FLU.tMin=40;
-  runFlu();
-  FLU.total={gray:tot,w:W,h:H,name:'ornek_dapi.tif',max:65535};
-  FLU.view='ov';
-  retotal(); renderImg();
-}
-function sampleImg(){
-  if(IMG.mode==='colony') sampleColony();
-  else if(IMG.mode==='gel') sampleGel();
-  else sampleFlu();
-}
-
-/* ---------- FCS: gerçek dosya baytı üretip kendi ayrıştırıcımızdan geçir ---------- */
-function sampleFCSBuf(){
-  var N=40000,r=rng(90210),g=gaussOf(r);
-  var fsc=new Float32Array(N),ssc=new Float32Array(N),
-      fitc=new Float32Array(N),pe=new Float32Array(N),i;
-  for(i=0;i<N;i++){
-    var live=r()<0.80;
-    fsc[i]=live?72000+g()*12000:26000+g()*7000;
-    ssc[i]=live?44000+g()*11000:62000+g()*17000;
-    var gfpPos=live&&r()<0.32, chPos=live&&r()<0.17;
-    var tf=gfpPos?Math.exp(Math.log(9500)+g()*0.42):g()*130+45;
-    var tp=chPos ?Math.exp(Math.log(4200)+g()*0.48):g()*95+30;
-    /* FITC'in %18'i PE kanalına taşsın — kompanzasyon denenebilsin */
-    fitc[i]=tf;
-    pe[i]=tp+tf*0.18;
-  }
-  var pars=[['FSC-A',''],['SSC-A',''],['FITC-A','GFP'],['PE-A','mCherry']];
-  var kv={'$MODE':'L','$DATATYPE':'F','$BYTEORD':'1,2,3,4','$PAR':'4','$TOT':String(N),
-          '$CYT':'Ornek','$DATE':'16-DEC-2026','$SPILLOVER':'2,FITC-A,PE-A,1,0.18,0,1'};
-  pars.forEach(function(p,k){
-    kv['$P'+(k+1)+'B']='32'; kv['$P'+(k+1)+'R']='262144'; kv['$P'+(k+1)+'E']='0,0';
-    kv['$P'+(k+1)+'N']=p[0]; if(p[1]) kv['$P'+(k+1)+'S']=p[1];
-  });
-  var tA=58;
-  function txt(dA,dB){
-    var o='/',k2=Object.assign({},kv,{'$BEGINDATA':String(dA),'$ENDDATA':String(dB)});
-    for(var k in k2) o+=k+'/'+k2[k]+'/';
-    return o;
-  }
-  var t=txt(0,0),tB,dA,dB;
-  for(var pass=0;pass<3;pass++){
-    tB=tA+t.length-1; dA=tB+1; dB=dA+N*4*4-1; t=txt(dA,dB);
-  }
-  tB=tA+t.length-1; dA=tB+1; dB=dA+N*4*4-1;
-  var buf=new ArrayBuffer(dB+1),u=new Uint8Array(buf),dv=new DataView(buf);
-  function put(s,o){ for(var j=0;j<s.length;j++) u[o+j]=s.charCodeAt(j); }
-  function f8(v){ v=String(v); while(v.length<8) v=' '+v; return v; }
-  put('FCS3.1  ',0);
-  put(f8(tA),10); put(f8(tB),18); put(f8(dA),26); put(f8(dB),34);
-  put(f8(0),42); put(f8(0),50);
-  put(t,tA);
-  var cols=[fsc,ssc,fitc,pe],o=dA;
-  for(i=0;i<N;i++) for(var c=0;c<4;c++){ dv.setFloat32(o,cols[c][i],true); o+=4; }
-  return buf;
-}
-function sampleFCS(){
-  var D;
-  try{ D=fcsParse(sampleFCSBuf()); }
-  catch(e){ FLOW.err=e.message; renderFlow(); return; }
-  FLOW.D=D; FLOW.name='ornek_transfeksiyon.fcs'; FLOW.err='';
-  FLOW.comp=false; FLOW.gates=[]; panelReset();
-  var P0=FLOW.panels[0];
-  P0.xi=0; P0.yi=1; P0.xk='lin'; P0.yk='lin'; P0.view='den'; P0.mode='poly';
-  FLOW.sub=D.n>150000?2:1;
-  FLOW.sample=true; SAMPLE.flow=true;
-  renderFlow();
 }
