@@ -91,7 +91,22 @@ function nicePow(x){
    (FLOW.xi, FLOW.cur …) — eski kod ve testler böyle yazılmıştı. */
 function newPanel(gate){
   return {id:uid(), gate:gate||null, xi:0, yi:1, xk:'logicle', yk:'logicle',
-          view:'den', mode:'poly', draw:null};
+          view:'den', mode:'poly', draw:null, xr:null, yr:null};
+}
+/* Eksen aralığı elle verildiyse kanalın min/max'ını onunla değiştir.
+   Doğrusal ölçekte sıfıra yığılan olayları açmanın tek yolu bu. */
+function parWith(par,r){
+  if(!r) return par;
+  var o={},k;
+  for(k in par) if(par.hasOwnProperty(k)) o[k]=par[k];
+  o.min=r[0]; o.max=r[1];
+  return o;
+}
+/* Gate kanalını adıyla çöz: örnekler arasında kanal sırası değişebilir. */
+function gChan(D,g,which){
+  var nm=which==='x'?g.xn:g.yn, idx=which==='x'?g.xi:g.yi, k;
+  if(nm) for(k=0;k<D.pars.length;k++) if(D.pars[k].n===nm) return k;
+  return (idx!=null&&idx<D.pars.length)?idx:-1;
 }
 var FLOW={D:null,name:'',cof:150,gates:[],panels:[],bins:256,comp:false,sub:1,hot:null,
           exp:null,tubes:[],ti:-1};
@@ -127,8 +142,8 @@ var DENMAP=(function(){
 
 function flowScales(P){
   var D=FLOW.D; P=P||FLOW.panels[0];
-  return {x:mkScale(P.xk,D.pars[P.xi],FLOW.cof),
-          y:mkScale(P.yk,D.pars[P.yi],FLOW.cof)};
+  return {x:mkScale(P.xk,parWith(D.pars[P.xi],P.xr),FLOW.cof),
+          y:mkScale(P.yk,parWith(D.pars[P.yi],P.yr),FLOW.cof)};
 }
 /* etkin maske: seçili gate'in (ve atalarının) olayları */
 function flowMask(P){
@@ -156,10 +171,17 @@ function inPoly(px,py,pts){
    değerlendirme o anki ölçeğin görüntü uzayında yapılır (FlowJo da böyle) */
 function gateEval(g){
   var D=FLOW.D,N=D.n;
-  var sx=mkScale(g.xk,D.pars[g.xi],FLOW.cof),
-      sy=mkScale(g.yk,D.pars[g.yi],FLOW.cof);
-  var cx=D.cols[g.xi],cy=D.cols[g.yi];
+  /* Çokgen, görüntü uzayında değerlendirilir; o yüzden kapı çizilirken
+     geçerli olan eksen aralığı kapıyla birlikte saklanır. Yoksa aynı
+     kapı, min/max'ı farklı olan ikinci örnekte kayardı. */
+  var xi=gChan(D,g,'x'), yi=gChan(D,g,'y');
+  if(xi<0||(g.type!=='line'&&yi<0)){ g.mask=null; g.n=0; g.pct=0; g.pctAll=0; g.miss=true; return; }
+  g.miss=false;
+  var sx=mkScale(g.xk,parWith(D.pars[xi],g.xr),FLOW.cof),
+      sy=yi>=0?mkScale(g.yk,parWith(D.pars[yi],g.yr),FLOW.cof):null;
+  var cx=D.cols[xi],cy=yi>=0?D.cols[yi]:cx;
   var par=g.parent?gateById(g.parent):null;
+  if(par&&par.miss){ g.mask=null; g.n=0; g.pct=0; g.pctAll=0; g.miss=true; return; }
   var pm=par?par.mask:null;
   var m=new Uint8Array(N),cnt=0,e;
   if(g.type==='poly'){
@@ -233,7 +255,7 @@ function flowPaint(ctx,G,x0,y0,w,h){
 /* --- 1B histogram --- */
 function flowHist1(nb,P){
   P=P||FLOW.panels[0];
-  var D=FLOW.D,s=mkScale(P.xk,D.pars[P.xi],FLOW.cof);
+  var D=FLOW.D,s=mkScale(P.xk,parWith(D.pars[P.xi],P.xr),FLOW.cof);
   var c=D.cols[P.xi],m=flowMask(P),N=D.n;
   var h=new Float64Array(nb),mx=0,tot=0;
   for(var e=0;e<N;e++){
@@ -291,13 +313,22 @@ function tubeIndex(file){
 }
 /* birden çok tüp yüklendiğinde aralarında geçiş */
 function tubeRow(){
-  if(FLOW.tubes.length<2) return '';
-  var h='<div class="chips" style="padding:0 14px">';
+  if(!FLOW.tubes.length) return '';
+  var h='<div class="lanerow" style="padding:10px 14px 0"><span>'+T('örnekler')+'</span>'+
+        '<b style="font-size:11.5px">'+FLOW.tubes.length+'</b>'+
+        (FLOW.ti>=0?'<button class="btn xs ghost" onclick="tubeDel('+FLOW.ti+')">'+
+                    T('bunu kapat')+'</button>':'')+'</div>';
+  h+='<div class="chips scrollx" style="padding:6px 14px 0">';
   FLOW.tubes.forEach(function(t,i){
     h+='<button class="chip'+(i===FLOW.ti?' on':'')+'" onclick="flowTube('+i+')">'+
-       esc(trunc(tubeLabel(t.name),18))+'</button>';
+       esc(trunc(tubeLabel(t.name),18))+
+       (t.n?'<em>'+num(t.n,0)+'</em>':'')+'</button>';
   });
-  return h+'</div>';
+  h+='</div>';
+  if(FLOW.tubes.length>1&&FLOW.gates.length)
+    h+='<div class="note sm" style="padding:0 14px">'+
+       T('Gate\'ler ve grafikler tüm örneklerde ortaktır; örnek değiştirince yeniden hesaplanır.')+'</div>';
+  return h;
 }
 /* deney dosyası varsa tüpün kendi adını göster, dosya adını değil */
 function tubeLabel(file){
@@ -312,8 +343,10 @@ function renderFlow(){
   var h='<div style="padding:0 14px">';
   h+='<div class="btnrow"><button class="btn sm ghost" onclick="sampleFCS()">'+T('Örnek FCS dosyası yükle')+
      '</button><button class="btn sm ghost" onclick="showLearn(\'flow-comp\')">'+T('Nasıl çalışır?')+'</button></div>';
-  h+='<input type="file" class="inp" id="fcFile" multiple '+
-     'accept=".fcs,.lmd,.xit,.xitc,application/octet-stream" onchange="fcsLoad(this)">';
+  /* accept listesi yok: Safari ve bazı tarayıcılar bilinmeyen
+     uzantıları (.xit gibi) soluklaştırıp seçtirmiyor. Dosyayı
+     uygulama kendi doğruluyor, seçimi kısıtlamıyoruz. */
+  h+='<input type="file" class="inp" id="fcFile" multiple onchange="fcsLoad(this)">';
   if(FLOW.busy) h+='<div class="note">'+T('okunuyor…')+'</div>';
   if(FLOW.err) h+='<div class="err">'+esc(FLOW.err)+'</div>';
   h+=xitCard();
@@ -370,17 +403,37 @@ function panDel(i){
   FLOW.panels.splice(i,1);
   renderFlow();
 }
+/* Kapısı ne olursa olsun yeni grafik: kapı seçimi zorunlu değil.
+   'Tüm olaylar' da geçerli bir seçimdir. */
+function panAdd(gate){
+  if(FLOW.panels.length>=8){ toast(T('En fazla sekiz grafik')); return; }
+  var P=newPanel(gate||null), D=FLOW.D;
+  var src=FLOW.panels[FLOW.panels.length-1];
+  P.xi=src.xi; P.yi=src.yi; P.xk=src.xk; P.yk=src.yk;
+  panelNames(P);
+  FLOW.panels.push(P);
+  renderFlow();
+  panScroll(FLOW.panels.length-1);
+}
+function panScroll(i){
+  var el=$('pan'+i);
+  if(el&&el.scrollIntoView) el.scrollIntoView({block:'start',behavior:'smooth'});
+}
+function panParent(i,v){
+  FLOW.panels[i].gate=v||null;
+  renderFlow();
+}
 function panFromGate(id){
-  if(FLOW.panels.length>=4){ toast(T('En fazla dört grafik')); return; }
+  if(FLOW.panels.length>=8){ toast(T('En fazla sekiz grafik')); return; }
   var g=gateById(id); if(!g) return;
   var P=newPanel(id);
   /* alt grafikte kapının kendi eksenlerinden farklı bir şey göstermek mantıklı */
   P.xi=g.yi!=null?g.yi:g.xi; P.yi=g.xi;
   P.xk=g.yk||g.xk; P.yk=g.xk;
+  panelNames(P);
   FLOW.panels.push(P);
   renderFlow();
-  var el=$('pan'+(FLOW.panels.length-1));
-  if(el&&el.scrollIntoView) el.scrollIntoView({block:'start',behavior:'smooth'});
+  panScroll(FLOW.panels.length-1);
 }
 
 function chanSel(id,sel,oni){
@@ -402,13 +455,90 @@ function panScale(i,which,v){
   gateEvalAll(); renderFlow();
 }
 function panChan(i,which,v){
-  FLOW.panels[i][which]=+v;
-  gateEvalAll(); drawPanel(i); showPanel(i); ctlPanel(i);
+  /* kanal adını da sakla: örnek değişince sıraya değil ada bakılır */
+  var P=FLOW.panels[i], ax=(which==='xi'?'x':'y');
+  P[which]=+v;
+  P[ax+'n']=gName(+v);
+  P[ax+'r']=null;                        /* kanal değişti, elle aralık düşsün */
+  /* ölçeği kanala göre seç: dağılım doğrusal, floresan logicle.
+     Floresan kanalında doğrusal ölçek her şeyi sıfıra yığıyor. */
+  var par=FLOW.D.pars[+v];
+  if(par) P[ax+'k']=scatterLike(par)?'lin':'logicle';
+  gateEvalAll(); renderFlow();
 }
+/* Grafiğin kapısını seçtiren açılır liste. 'Tüm olaylar' da bir
+   seçenektir: kapı kurduktan sonra kapısız grafik çizmek de mümkün. */
+function gateSel(i){
+  var P=FLOW.panels[i];
+  var h='<select class="inp sm" onchange="panParent('+i+',this.value)">';
+  h+='<option value=""'+(P.gate?'':' selected')+'>— '+T('tüm olaylar')+' —</option>';
+  FLOW.gates.slice().sort(function(a,b){return gateDepth(a)-gateDepth(b);}).forEach(function(g){
+    var pad=''; for(var d=0;d<gateDepth(g);d++) pad+='　';
+    h+='<option value="'+g.id+'"'+(P.gate===g.id?' selected':'')+'>'+pad+esc(g.name)+
+       (g.miss?' ('+T('kanal yok')+')':'')+'</option>';
+  });
+  return h+'</select>';
+}
+
+/* Eksen aralığı. Doğrusal ölçekte kanalın min/max'ı tüm aralığı
+   kaplayınca sıfır çevresindeki olaylar tek piksele biniyor; elle
+   aralık ya da yüzdelik 'sığdır' bunu açar. */
+function rangeBox(i){
+  var P=FLOW.panels[i], D=FLOW.D;
+  var man=P.xr||P.yr;
+  var h='<div class="lanerow" style="margin-top:10px"><span>'+T('eksen aralığı')+'</span>'+
+        '<button class="btn xs'+(man?' ghost':'')+'" onclick="panAuto('+i+')">'+T('otomatik')+'</button>'+
+        '<button class="btn xs" onclick="panFit('+i+')">'+T('sığdır')+'</button></div>';
+  h+='<div class="row2"><div><label class="fl">X '+T('aralık')+'</label>'+
+     rangeIn(i,'xr',0,D.pars[P.xi])+rangeIn(i,'xr',1,D.pars[P.xi])+'</div>';
+  if(P.view==='den')
+    h+='<div><label class="fl">Y '+T('aralık')+'</label>'+
+       rangeIn(i,'yr',0,D.pars[P.yi])+rangeIn(i,'yr',1,D.pars[P.yi])+'</div>';
+  else h+='<div></div>';
+  return h+'</div>';
+}
+function rangeIn(i,key,k,par){
+  var P=FLOW.panels[i];
+  var v=P[key]?P[key][k]:(k?par.max:par.min);
+  return '<input class="inp sm" style="display:inline-block;width:48%" type="number" '+
+         'value="'+(Math.round(v*100)/100)+'" onchange="panRange('+i+',\''+key+'\','+k+',this.value)">';
+}
+function panRange(i,key,k,v){
+  var P=FLOW.panels[i], D=FLOW.D;
+  var par=D.pars[key==='xr'?P.xi:P.yi];
+  if(!P[key]) P[key]=[par.min,par.max];
+  P[key][k]=parseFloat(v);
+  if(!(P[key][0]<P[key][1])) P[key][1]=P[key][0]+1;
+  gateEvalAll(); renderFlow();
+}
+function panAuto(i){
+  FLOW.panels[i].xr=null; FLOW.panels[i].yr=null;
+  gateEvalAll(); renderFlow();
+}
+/* görünen olayların %0,5–%99,5'ini kapsayan aralık */
+function panFit(i){
+  var P=FLOW.panels[i], D=FLOW.D, m=flowMask(P);
+  P.xr=pctRange(D.cols[P.xi],m);
+  if(P.view==='den') P.yr=pctRange(D.cols[P.yi],m);
+  gateEvalAll(); renderFlow();
+}
+function pctRange(col,m){
+  var v=[],e;
+  for(e=0;e<col.length;e++) if(!m||m[e]) v.push(col[e]);
+  if(v.length<20) return null;
+  v.sort(function(a,b){ return a-b; });
+  var lo=v[Math.floor(v.length*0.005)], hi=v[Math.floor(v.length*0.995)];
+  if(!(lo<hi)) return null;
+  var pad=(hi-lo)*0.04;
+  return [lo-pad,hi+pad];
+}
+
 function ctlPanel(i){
   var el=$('ctl'+i); if(!el) return;
   var P=FLOW.panels[i];
-  var h='<div class="row2" style="margin-top:8px"><div>';
+  /* bu grafiğin hangi kapının içini gösterdiği — değiştirilebilir */
+  var h='<label class="fl">'+T('gösterilen')+'</label>'+gateSel(i);
+  h+='<div class="row2" style="margin-top:8px"><div>';
   h+='<label class="fl">X</label>'+chanSel('flX'+i,P.xi,'panChan('+i+',\'xi\',this.value)');
   h+=scaleSeg(i,'xk')+'</div><div>';
   if(P.view==='den'){
@@ -420,6 +550,7 @@ function ctlPanel(i){
   if(P.xk==='asinh'||P.yk==='asinh')
     h+=sld('flCof'+i,T('asinh eş katsayısı'),5,2000,FLOW.cof,
            'FLOW.cof=+this.value;gateEvalAll();renderFlow()');
+  h+=rangeBox(i);
 
   /* kapı kurma araçları */
   var tools=P.view==='hist'?[['line',T('aralık')]]
@@ -451,6 +582,8 @@ function flowTail(){
   el.innerHTML=(!FLOW.comp&&FLOW.D.spill?
       '<div class="note warn sm">'+T('Dosyada spillover matrisi var ama uygulanmadı. Kompanze edilmemiş kanallarda pozitiflik olduğundan yüksek çıkar.')+'</div>':'')+
     gateList()+
+    '<button class="btn sm" onclick="panAdd(null)">'+T('+ grafik ekle')+'</button>'+
+    '<div class="note sm">'+T('Yeni grafik tüm olaylarla açılır; üstünden istediğin kapıyı seçebilirsin.')+'</div>'+
     '<button class="btn sm ghost" onclick="flowToNote()">'+T('Deftere yaz')+'</button>'+
     (FLOW.D.spill&&!FLOW.comp?
       '<button class="btn sm" onclick="doComp()">'+T('Kompanzasyonu uygula')+' ('+FLOW.D.spill.n+' '+T('kanal')+')</button>'+
@@ -650,9 +783,17 @@ function fcsLoad(inp){
   function done(){
     if(--pending>0) return;
     FLOW.busy=false;
-    var keep=[];
-    for(var k=0;k<got.length;k++) if(got[k]) keep.push(got[k]);
-    if(keep.length){ FLOW.tubes=keep; FLOW.ti=-1; flowTube(0); }
+    /* Yeni dosyalar listeye EKLENİR: açık örnekler ve kurulu gate'ler
+       kaybolmasın. Aynı ada sahip dosya ikinci kez eklenmez. */
+    var first=-1;
+    for(var k=0;k<got.length;k++){
+      if(!got[k]) continue;
+      if(tubeIndex(got[k].name)>=0) continue;
+      FLOW.tubes.push(got[k]);
+      if(first<0) first=FLOW.tubes.length-1;
+    }
+    if(inp) try{ inp.value=''; }catch(e){}   /* aynı dosya yeniden seçilebilsin */
+    if(FLOW.ti<0&&first>=0) flowTube(first);
     else renderFlow();
   }
   xits.forEach(function(f){
@@ -672,26 +813,52 @@ function fcsLoad(inp){
     r.readAsArrayBuffer(f);
   });
 }
+function tubeDel(i){
+  FLOW.tubes.splice(i,1);
+  if(!FLOW.tubes.length){ FLOW.ti=-1; FLOW.D=null; FLOW.name=''; renderFlow(); return; }
+  flowTube(Math.min(i,FLOW.tubes.length-1));
+}
 
-/* Tüpler arası geçiş. Kanal düzeni aynıysa gate'ler ve grafikler
-   korunur: aynı kapıyı altı tüpe elle yeniden çizmek gerekmesin. */
+/* Örnekler arası geçiş. Gate'ler ve grafik düzeni ORTAKTIR: aynı
+   kapıyı her tüpe elle yeniden çizmek gerekmesin. Kapılar kanal ADINA
+   bağlı olduğu için kanal sırası değişse de taşınır; bir kanal yoksa
+   o kapı 'kanal yok' diye işaretlenir, silinmez. */
 function flowTube(i){
   var t=FLOW.tubes[i]; if(!t) return;
   var D;
   try{ D=fcsParse(t.buf); }
   catch(e){ FLOW.err=e.message; FLOW.ti=i; FLOW.name=t.name; FLOW.D=null; renderFlow(); return; }
-  var same=FLOW.D&&FLOW.D.pars.length===D.pars.length&&FLOW.gates.length&&
-           FLOW.D.pars.every(function(p,k){ return p.n===D.pars[k].n; });
+  var fresh=!FLOW.D;
   FLOW.err=''; FLOW.ti=i; FLOW.name=t.name;
   FLOW.D=D; FLOW.comp=false; FLOW.sample=false;
+  t.n=D.n;                       /* listede olay sayısı görünsün */
   FLOW.sub=D.n>400000?4:D.n>150000?2:1;
-  if(same){ gateEvalAll(); renderFlow(); return; }
+  if(!fresh){
+    /* panel kanallarını da adla taşı */
+    FLOW.panels.forEach(function(P){
+      if(P.xn) P.xi=chanByName(D,P.xn,P.xi);
+      if(P.yn) P.yi=chanByName(D,P.yn,P.yi);
+      if(P.xi>=D.pars.length) P.xi=0;
+      if(P.yi>=D.pars.length) P.yi=Math.min(1,D.pars.length-1);
+    });
+    gateEvalAll(); renderFlow(); return;
+  }
   FLOW.gates=[]; panelReset();
   FLOW.panels[0].xi=0; FLOW.panels[0].yi=Math.min(1,D.pars.length-1);
   /* dağılım kanalları doğrusal, floresan kanalları logicle açılsın */
   FLOW.panels[0].xk=scatterLike(D.pars[FLOW.panels[0].xi])?'lin':'logicle';
   FLOW.panels[0].yk=scatterLike(D.pars[FLOW.panels[0].yi])?'lin':'logicle';
+  panelNames(FLOW.panels[0]);
   renderFlow();
+}
+function chanByName(D,nm,def){
+  for(var k=0;k<D.pars.length;k++) if(D.pars[k].n===nm) return k;
+  return def;
+}
+function panelNames(P){
+  var D=FLOW.D; if(!D) return;
+  if(D.pars[P.xi]) P.xn=D.pars[P.xi].n;
+  if(D.pars[P.yi]) P.yn=D.pars[P.yi].n;
 }
 
 /* .xit'teki kompanzasyon matrisini açık tüpe uygula */
@@ -749,6 +916,16 @@ function flowBind(c,i){
   });
 }
 /* aralık kapısı: iki dokunuş */
+function gName(i){ return FLOW.D&&FLOW.D.pars[i]?FLOW.D.pars[i].n:null; }
+/* Kapı çizilirken eksenin fiilen kapsadığı aralık. Elle verilmemişse
+   o örneğin min/max'ı alınır ve kapıyla saklanır: logicle gibi
+   doğrusal olmayan ölçeklerde min/max değişince eşleme de değişir,
+   yani aynı kapı ikinci örnekte başka yere düşerdi. */
+function gRange(i,manual){
+  if(manual) return [manual[0],manual[1]];
+  var par=FLOW.D&&FLOW.D.pars[i];
+  return par?[par.min,par.max]:null;
+}
 function lineTap(i,v){
   var P=FLOW.panels[i];
   if(!P.draw) P.draw=[];
@@ -765,8 +942,8 @@ function lineClose(i,lo,hi){
   var P=FLOW.panels[i];
   if(lo===hi) return;
   var g={id:uid(), type:'line', lo:Math.min(lo,hi), hi:Math.max(lo,hi),
-         xi:P.xi, xk:P.xk, yi:P.yi, yk:P.yk,
-         parent:P.gate,
+         xi:P.xi, xk:P.xk, yi:P.yi, yk:P.yk, parent:P.gate,
+         xn:gName(P.xi), yn:gName(P.yi), xr:gRange(P.xi,P.xr), yr:gRange(P.yi,P.yr),
          name:'L'+(FLOW.gates.filter(function(x){return x.type==='line';}).length+1)};
   FLOW.gates.push(g);
   gateEval(g); FLOW.hot=g.id;
@@ -777,8 +954,8 @@ function polyClose(i){
   var P=FLOW.panels[i];
   if(!P.draw||P.draw.length<3) return;
   var g={id:uid(), type:'poly', pts:P.draw.slice(),
-         xi:P.xi, yi:P.yi, xk:P.xk, yk:P.yk,
-         parent:P.gate,
+         xi:P.xi, yi:P.yi, xk:P.xk, yk:P.yk, parent:P.gate,
+         xn:gName(P.xi), yn:gName(P.yi), xr:gRange(P.xi,P.xr), yr:gRange(P.yi,P.yr),
          name:'G'+(FLOW.gates.filter(function(x){return x.type==='poly';}).length+1)};
   FLOW.gates.push(g); P.draw=null;
   gateEval(g); FLOW.hot=g.id;
@@ -794,8 +971,8 @@ function quadMake(vx,vy,i){
   var par=P.gate;
   for(var q=0;q<4;q++){
     var g={id:uid(), type:'quad', q:q, vx:vx, vy:vy,
-           xi:P.xi, yi:P.yi, xk:P.xk, yk:P.yk,
-           parent:par, name:names[q]};
+           xi:P.xi, yi:P.yi, xk:P.xk, yk:P.yk, parent:par,
+           xn:gName(P.xi), yn:gName(P.yi), xr:gRange(P.xi,P.xr), yr:gRange(P.yi,P.yr), name:names[q]};
     FLOW.gates.push(g); gateEval(g);
   }
   renderFlow();
@@ -804,8 +981,9 @@ function gateDel(id){
   var kids=FLOW.gates.filter(function(g){return g.parent===id;});
   kids.forEach(function(k){ gateDel(k.id); });
   FLOW.gates=FLOW.gates.filter(function(g){return g.id!==id;});
+  /* kapısı silinen panel kapanmaz, tüm olaylara döner: kapısız
+     grafik de geçerli bir grafiktir */
   FLOW.panels.forEach(function(P){ if(P.gate===id) P.gate=null; });
-  FLOW.panels=FLOW.panels.filter(function(P,i){ return i===0||P.gate!=null; });
   renderFlow();
 }
 /* ---------- kapı listesi ---------- */
@@ -817,9 +995,11 @@ function gateList(){
     var d=gateDepth(g);
     var shown=FLOW.panels.some(function(P){ return P.gate===g.id; });
     h+='<div class="lanerow" style="padding-left:'+(d*14)+'px">'+
-       '<span style="font-size:11.5px">'+esc(g.name)+' · '+num(g.n,0)+' · %'+g.pct.toFixed(1)+'</span>'+
-       (shown?'<i class="tag ok">'+T('açık')+'</i>'
-             :'<button class="btn xs" onclick="panFromGate(\''+g.id+'\')">'+T('yeni grafik')+'</button>')+
+       '<span style="font-size:11.5px">'+esc(g.name)+
+       (g.miss?' · <i class="tag warn">'+T('kanal yok')+'</i>'
+              :' · '+num(g.n,0)+' · %'+g.pct.toFixed(1))+'</span>'+
+       (shown?'<i class="tag ok">'+T('açık')+'</i>':'')+
+       '<button class="btn xs" onclick="panAdd(\''+g.id+'\')">'+T('yeni grafik')+'</button>'+
        '<button class="btn xs ghost" onclick="gateDel(\''+g.id+'\')">×</button></div>';
   });
   return h;
@@ -1163,212 +1343,4 @@ function qpRun(){
 
   QP.res={rows:out, groups:g, warn:warn.filter(function(v,i,a){return a.indexOf(v)===i;}),
           samples:samples, targets:targets};
-}
-
-/* ---------------- qPCR arayüzü ---------------- */
-function renderQpcr(){
-  var el=anaTarget(); if(!el) return;
-  var h='<div style="padding:0 14px">';
-  h+='<div class="btnrow"><button class="btn sm ghost" onclick="qpSample()">'+T('Örnek veri')+
-     '</button><button class="btn sm ghost" onclick="showLearn(\'qpcr-ddct\')">'+T('Nasıl çalışır?')+'</button></div>';
-  h+='<textarea class="inp" id="qpRaw" rows="4" placeholder="'+
-     esc(T('Cihazın Ct tablosunu buraya yapıştırın. Sample / Target / Ct sütunları olsun; CSV, TSV ya da sekmeyle ayrılmış olabilir.'))+
-     '" oninput="QP.raw=this.value">'+esc(QP.raw)+'</textarea>';
-  h+='<div class="btnrow"><button class="btn sm" onclick="qpLoad()">'+T('Tabloyu oku')+'</button>'+
-     '<input type="file" class="inp" id="qpFile" accept=".csv,.tsv,.txt" onchange="qpFileLoad(this)"></div>';
-  if(QP.err) h+='<div class="err">'+esc(QP.err)+'</div>';
-
-  if(QP.rows.length){
-    var g=qpGroup(QP.rows), ss=qpSamples(g), ts=qpTargets(g);
-    h+='<div class="imgmeta">'+QP.rows.length+' '+T('kuyu')+' · '+ss.length+' '+T('örnek')+
-       ' · '+ts.length+' '+T('hedef')+(QP.sample?' <i class="tag warn">'+T('örnek veri')+'</i>':'')+'</div>';
-
-    h+='<label class="fl">'+T('Referans (housekeeping) gen')+'</label><div class="chips">';
-    ts.forEach(function(t){
-      h+='<button class="chip'+(QP.ref.indexOf(t)>=0?' on':'')+'" onclick="qpTogRef(\''+
-         esc(t).replace(/'/g,"\\'")+'\')">'+esc(t)+'</button>';
-    });
-    h+='</div>';
-
-    h+='<label class="fl">'+T('Kalibratör örnek (kat değişimi buna göre)')+'</label>';
-    h+='<select class="inp sm" onchange="QP.cal=this.value;qpRun();showQp()">'+
-       '<option value="">'+T('— seçin —')+'</option>'+
-       ss.map(function(s){
-         return '<option value="'+esc(s)+'"'+(QP.cal===s?' selected':'')+'>'+esc(s)+
-                (isNTC(s)?' ('+T('NTC gibi görünüyor')+')':'')+'</option>';
-       }).join('')+'</select>';
-
-    h+='<label class="sw"><input type="checkbox"'+(QP.useEff?' checked':'')+
-       ' onchange="QP.useEff=this.checked;qpRun();renderQpcr()"> '+
-       T('Primer verimini hesaba kat (Pfaffl)')+'</label>';
-    if(QP.useEff){
-      h+='<div class="note sm">'+T('Her hedef için standart eğriden hesapladığınız verimi girin (2 = %100). Boş bırakılan 2 sayılır.')+'</div>';
-      ts.forEach(function(t){
-        h+='<div class="row2"><label class="fl">'+esc(t)+'</label>'+
-           '<input class="inp sm" type="number" step="0.01" min="1" max="2.5" value="'+
-           (QP.eff[t]||'')+'" oninput="QP.eff[\''+esc(t).replace(/'/g,"\\'")+
-           '\']=this.value;qpRun();showQp()"></div>';
-      });
-    }
-    h+='<canvas id="qpCan" style="width:100%;border-radius:10px;margin-top:10px"></canvas>';
-  }
-  h+='<div id="qpOut" class="calcout"></div></div>';
-  el.innerHTML=h;
-  if(QP.rows.length){ qpRun(); showQp(); }
-}
-function qpTogRef(t){
-  var i=QP.ref.indexOf(t);
-  if(i>=0) QP.ref.splice(i,1); else QP.ref.push(t);
-  qpRun(); renderQpcr();
-}
-function qpLoad(){
-  try{
-    var r=qpParse(QP.raw);
-    QP.rows=r.rows; QP.wells=r.wells; QP.err=''; QP.sample=false;
-    QP.ref=[]; QP.cal='';
-    /* yaygın referans genleri otomatik işaretle */
-    var ts=qpTargets(qpGroup(QP.rows));
-    ts.forEach(function(t){
-      if(/^(gapdh|actb|b2m|hprt1?|rpl13a|tbp|ppia|18s|rn18s|ubc|sdha|ywhaz|pgk1)$/i.test(t.trim()))
-        QP.ref.push(t);
-    });
-    var ss=qpSamples(qpGroup(QP.rows)).filter(function(s){ return !isNTC(s); });
-    if(ss.length) QP.cal=ss[0];
-  }catch(e){ QP.err=e.message; QP.rows=[]; }
-  renderQpcr();
-}
-function qpFileLoad(inp){
-  var f=inp&&inp.files&&inp.files[0]; if(!f) return;
-  var r=new FileReader();
-  r.onload=function(){ QP.raw=String(r.result); qpLoad(); };
-  r.onerror=function(){ QP.err=T('Dosya okunamadı'); renderQpcr(); };
-  r.readAsText(f);
-}
-
-function showQp(){
-  var el=$('qpOut'); if(!el) return;
-  if(!QP.res){ el.innerHTML=QP.err?'':'<div class="note sm">'+T('Referans gen ve kalibratör seçin.')+'</div>'; qpChart(); return; }
-  var R=QP.res,h='';
-  if(!R.rows.length) h+='<div class="note warn">'+T('Hesaplanacak hedef kalmadı — tüm genleri referans seçmiş olabilirsiniz.')+'</div>';
-  R.targets.forEach(function(t){
-    var rs=R.rows.filter(function(x){ return x.t===t; });
-    if(!rs.length) return;
-    h+='<div class="lanerow" style="margin-top:8px"><b>'+esc(t)+'</b><span>'+T('kat değişimi')+'</span></div>';
-    rs.forEach(function(x){
-      if(x.fold==null){
-        h+='<div class="lanerow"><span>'+esc(trunc(x.s,18))+'</span><span class="tag warn">'+
-           T('çoğalma yok')+'</span></div>';
-        return;
-      }
-      h+='<div class="lanerow"><span>'+esc(trunc(x.s,18))+
-         (x.s===QP.cal?' <i class="tag">'+T('kalibratör')+'</i>':'')+'</span>'+
-         '<span>'+num(x.fold,3)+(x.n>1?' <small>('+num(x.lo,2)+'–'+num(x.hi,2)+')</small>':'')+'</span></div>';
-    });
-  });
-  if(R.warn.length){
-    h+='<div class="lanerow" style="margin-top:10px"><b>'+T('Uyarılar')+'</b></div>';
-    R.warn.slice(0,12).forEach(function(w){ h+='<div class="note warn sm">'+esc(w)+'</div>'; });
-    if(R.warn.length>12) h+='<div class="note sm">+'+(R.warn.length-12)+' '+T('uyarı daha')+'</div>';
-  }
-  h+='<button class="btn sm ghost" onclick="qpToNote()">'+T('Deftere yaz')+'</button>';
-  el.innerHTML=h;
-  qpChart();
-}
-
-/* log2 ekseninde kat değişimi çubukları + hata çubuğu */
-function qpChart(){
-  var c=$('qpCan'); if(!c) return;
-  var R=QP.res;
-  var dpr=Math.min(window.devicePixelRatio||1,2.5);
-  var cssW=c.clientWidth||340;
-  var rows=R?R.rows.filter(function(x){ return x.fold!=null; }):[];
-  var cssH=rows.length?Math.max(150,Math.min(360,52+rows.length*26)):120;
-  c.width=Math.round(cssW*dpr); c.height=Math.round(cssH*dpr); c.style.height=cssH+'px';
-  var x=c.getContext('2d');
-  x.setTransform(dpr,0,0,dpr,0,0);
-  x.clearRect(0,0,cssW,cssH);
-  if(!rows.length){
-    x.fillStyle='#8b93a3'; x.font='12px -apple-system,system-ui,sans-serif';
-    x.textAlign='center'; x.fillText(T('Grafik için önce seçimleri tamamlayın'),cssW/2,cssH/2);
-    return;
-  }
-  var L=92,Rm=12,Tm=10,Bm=26,w=cssW-L-Rm,h=cssH-Tm-Bm;
-  /* log2 ölçek, simetrik */
-  var mx=1;
-  rows.forEach(function(r){ mx=Math.max(mx,Math.abs(Math.log(r.hi||r.fold)/Math.LN2),
-                                          Math.abs(Math.log(r.lo||r.fold)/Math.LN2)); });
-  mx=Math.max(1,Math.ceil(mx));
-  var px=function(v){ return L+((Math.log(v)/Math.LN2)+mx)/(2*mx)*w; };
-  /* ızgara */
-  x.font='9px -apple-system,system-ui,sans-serif'; x.textAlign='center';
-  for(var k=-mx;k<=mx;k++){
-    var gx=px(Math.pow(2,k));
-    x.strokeStyle=(k===0?'#4a5160':'#232833'); x.lineWidth=k===0?1.4:1;
-    x.beginPath(); x.moveTo(gx,Tm); x.lineTo(gx,Tm+h); x.stroke();
-    x.fillStyle='#8b93a3';
-    x.fillText(k===0?'1':(k>0?Math.pow(2,k)+'':'1/'+Math.pow(2,-k)),gx,Tm+h+14);
-  }
-  var bh=Math.min(16,h/rows.length-6);
-  rows.forEach(function(r,i){
-    var cy=Tm+(i+0.5)*(h/rows.length);
-    var x0=px(1), x1=px(r.fold);
-    x.fillStyle=r.fold>=1?'rgba(126,231,135,.55)':'rgba(255,138,128,.55)';
-    x.fillRect(Math.min(x0,x1),cy-bh/2,Math.abs(x1-x0),bh);
-    if(r.n>1&&r.lo&&r.hi){
-      x.strokeStyle='#cdd5e0'; x.lineWidth=1.2;
-      x.beginPath();
-      x.moveTo(px(r.lo),cy); x.lineTo(px(r.hi),cy);
-      x.moveTo(px(r.lo),cy-4); x.lineTo(px(r.lo),cy+4);
-      x.moveTo(px(r.hi),cy-4); x.lineTo(px(r.hi),cy+4);
-      x.stroke();
-    }
-    x.fillStyle='#cdd5e0'; x.textAlign='right'; x.font='10px -apple-system,system-ui,sans-serif';
-    x.fillText(trunc(r.s+' · '+r.t,16),L-6,cy+3.5);
-    x.textAlign='center'; x.font='9px -apple-system,system-ui,sans-serif';
-  });
-}
-
-function qpToNote(){
-  if(!QP.res) return;
-  var R=QP.res,L=[];
-  L.push(T('Referans')+': '+QP.ref.join(', ')+' · '+T('Kalibratör')+': '+QP.cal+
-         ' · '+(QP.useEff?T('Pfaffl (verim düzeltmeli)'):T('ΔΔCt (verim 2 kabul edildi)')));
-  if(QP.sample) L.push('⚠ '+T('ÖRNEK VERİ — uygulamanın ürettiği sentetik tablo, gerçek ölçüm değil.'));
-  L.push('');
-  R.targets.forEach(function(t){
-    L.push('## '+t);
-    R.rows.filter(function(x){ return x.t===t; }).forEach(function(x){
-      if(x.fold==null){ L.push('- '+x.s+': '+T('çoğalma yok')); return; }
-      L.push('- '+x.s+': '+num(x.fold,3)+'×'+(x.n>1?'  ('+num(x.lo,2)+'–'+num(x.hi,2)+')':'')+
-             '  ΔΔCt '+num(x.ddct,3)+'  n='+x.n);
-    });
-    L.push('');
-  });
-  if(R.warn.length){ L.push('## '+T('Uyarılar')); R.warn.forEach(function(w){ L.push('- '+w); }); }
-  var note={id:uid(), at:Date.now(), kind:'qpcr',
-            title:'qPCR · '+QP.ref.join('/')+' → '+trunc(QP.cal,12), body:L.join('\n')};
-  var c=$('qpCan');
-  try{ if(c) note.img=c.toDataURL('image/jpeg',0.85); }catch(e){}
-  Store.put('notes',note).then(function(){ toast(T('Deftere yazıldı')); repaintNotes(); },
-    function(){ toast(T('Kaydedilemedi — yer dolmuş olabilir')); });
-}
-
-/* örnek tablo: 3 örnek × 2 hedef + GAPDH, 3 teknik tekrar, bir NTC */
-function qpSample(){
-  var r=rng(777),g=gaussOf(r),L=['Well,Sample Name,Target Name,Ct'];
-  var plan=[['Kontrol','GAPDH',18.4],['Kontrol','IL6',24.9],['Kontrol','TNF',26.1],
-            ['siRNA-1','GAPDH',18.6],['siRNA-1','IL6',27.8],['siRNA-1','TNF',26.3],
-            ['siRNA-2','GAPDH',18.5],['siRNA-2','IL6',29.1],['siRNA-2','TNF',26.0],
-            ['NTC','GAPDH',null],['NTC','IL6',null],['NTC','TNF',null]];
-  var w=1;
-  plan.forEach(function(p){
-    for(var k=0;k<3;k++){
-      var v=p[2]==null?'Undetermined':(p[2]+g()*0.12).toFixed(2);
-      L.push('A'+(w++)+','+p[0]+','+p[1]+','+v);
-    }
-  });
-  QP.raw=L.join('\n');
-  qpLoad();
-  QP.sample=true;
-  renderQpcr();
 }
