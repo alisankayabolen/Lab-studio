@@ -1,4 +1,18 @@
 
+function calcAbx(){
+  var v=gv('amv'), o=$('aout'); if(!o)return;
+  var h='';
+  for(var i=0;i<ABX.length;i++){
+    var a=ABX[i], w=a[3]||a[4], host=a[3]?T('bakteri'):T('memeli');
+    var ul=(w/1000)*v/a[1]*1000;
+    h+='<div class="row" style="cursor:default"><div class="main">'+
+       '<div class="nm">'+T(a[0])+'</div><div class="meta">'+w+' µg/mL · '+host+
+       ' · '+T('stok')+' '+a[1]+' mg/mL · '+T(a[2])+'</div></div>'+
+       '<div class="rt"><b>'+(ul<1000?ul.toFixed(1)+' µL':(ul/1000).toFixed(2)+' mL')+'</b></div></div>';
+  }
+  o.innerHTML=h+'<div class="note sm">'+
+    T('Memeli seçim derişimleri hücre hattına göre çok değişir — her yeni hat için öldürme eğrisi çıkarın.')+'</div>';
+}
 function calcGel(){
   var lo=gv('gmin'), hi=gv('gmax'), vol=gv('gvol'), o=$('gout'); if(!o)return;
   if(!lo||!hi||hi<lo){ o.innerHTML='<div class="note">'+T('En büyük bant en küçükten büyük olmalı.')+'</div>'; return; }
@@ -1030,7 +1044,8 @@ function fcsNum(kv,k,def){ var v=parseFloat(kv[k]); return isFinite(v)?v:def; }
 function fcsParse(buf){
   if(buf.byteLength<58) throw new Error(T('Dosya FCS olamayacak kadar kısa.'));
   var ver=fcsAscii(buf,0,6);
-  if(ver.slice(0,3)!=='FCS') throw new Error(T('Bu bir FCS dosyası değil.'));
+  if(ver.slice(0,3)!=='FCS')
+    throw new Error(T('Bu bir FCS dosyası değil. Sitometreden .fcs dosyasını, CytoFLEX deneyi için .xit dosyasını seçin.'));
   if(ver!=='FCS3.0'&&ver!=='FCS3.1'&&ver!=='FCS2.0')
     throw new Error(T('Desteklenmeyen FCS sürümü: ')+ver);
 
