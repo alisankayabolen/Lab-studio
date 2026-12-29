@@ -164,3 +164,11 @@ EN_PROTO=EN_PROTO.concat([
 })();
 
 boot();
+
+/* servis işçisi: kendi sunucusunda çevrimdışı çalışma ve PWA kurulumu.
+   Artifact olarak açıldığında sw.js yok, kayıt sessizce başarısız olur. */
+if('serviceWorker' in navigator && location.protocol==='https:'){
+  window.addEventListener('load',function(){
+    navigator.serviceWorker.register('sw.js').catch(function(){});
+  });
+}
