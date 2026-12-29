@@ -1,4 +1,28 @@
 
+function calcGel(){
+  var lo=gv('gmin'), hi=gv('gmax'), vol=gv('gvol'), o=$('gout'); if(!o)return;
+  if(!lo||!hi||hi<lo){ o.innerHTML='<div class="note">'+T('En büyük bant en küçükten büyük olmalı.')+'</div>'; return; }
+  /* istenen aralığın log-orta noktasına en yakın jel; tam kapsayanlar önce */
+  var best=null, reqMid=Math.sqrt(lo*hi);
+  AGAR.forEach(function(a){
+    var cov=(lo>=a[1]&&hi<=a[2])?1:0;
+    if(!cov&&!(hi>=a[1]&&lo<=a[2])) return;
+    var d=Math.abs(Math.log(Math.sqrt(a[1]*a[2])/reqMid));
+    var sc=cov*100-d;
+    if(!best||sc>best.sc) best={a:a,sc:sc,cov:cov};
+  });
+  if(!best){ o.innerHTML='<div class="note warn">'+
+    T('Bu aralığı tek jelde ayırmak zor — iki ayrı jel ya da gradyan düşünün.')+'</div>'; return; }
+  var pct=best.a[0];
+  var h=kvr(T('Agaroz'),'<b>'+String(pct).replace('.',LANG==='en'?'.':',')+' %</b> — '+
+        T('ayrım aralığı')+' '+num(best.a[1])+'–'+num(best.a[2])+' bp',0);
+  if(best.cov<2) h+='<div class="note warn">'+T('Aralığınız bu yüzdenin dışına taşıyor; uçtaki bantlar iyi ayrışmayabilir.')+'</div>';
+  if(vol){
+    h+=kvr(T('Agaroz tartısı'),(pct/100*vol).toFixed(2)+' g '+T('içinde')+' '+num(vol)+' mL 1× TAE',1);
+    h+=kvr(T('Boya'),T('jel kalıba dökülmeden önce, 50–60 °C\'de ekleyin'));
+  }
+  o.innerHTML=h;
+}
 function calcTx(){
   var a=gv('txv'), n=gv('txn')||1, o=$('txout'); if(!o)return;
   if(!a){ o.innerHTML=''; return; }
@@ -1246,68 +1270,3 @@ function logiclVal(L,t){
 }
 
 var SCALES=[['logicle','Logicle'],['asinh','asinh'],['log','Log'],['lin',LANG==='en'?'Linear':'Doğrusal']];
-
-/* bir kanal için dönüşüm nesnesi */
-function mkScale(kind,par,cof){
-  var hi=par.max, lo=par.min;
-  var o={kind:kind,lo:lo,hi:hi};
-  if(kind==='logicle'){
-    var Tp=Math.max(par.R||0,hi,10);
-    o.L=mkLogicle(Tp,4.5,lo);
-    o.pos=function(v){ return logiclPos(o.L,v); };
-    o.val=function(t){ return logiclVal(o.L,t); };
-  } else if(kind==='asinh'){
-    var c=cof||150;
-    o.cof=c;
-    var a=Math.asinh(lo/c), b=Math.asinh(hi/c), d=(b-a)||1;
-    o.pos=function(v){ return (Math.asinh(v/c)-a)/d; };
-    o.val=function(t){ return Math.sinh(a+t*d)*c; };
-  } else if(kind==='log'){
-    var l0=Math.log(Math.max(lo,1))/Math.LN10;
-    var l1=Math.log(Math.max(hi,10))/Math.LN10;
-    if(l1<=l0) l1=l0+1;
-    o.pos=function(v){ return v<=0?0:Math.min(1,Math.max(0,
-             (Math.log(v)/Math.LN10-l0)/(l1-l0))); };
-    o.val=function(t){ return Math.pow(10,l0+t*(l1-l0)); };
-    o.l0=l0; o.l1=l1;
-  } else {
-    var s=(hi-lo)||1;
-    o.pos=function(v){ return (v-lo)/s; };
-    o.val=function(t){ return lo+t*s; };
-  }
-  return o;
-}
-/* eksen işaretleri */
-function scaleTicks(o){
-  var out=[],k,v,t;
-  if(o.kind==='lin'){
-    var step=nicePow((o.hi-o.lo)/4);
-    for(v=Math.ceil(o.lo/step)*step; v<=o.hi; v+=step){
-      t=o.pos(v); if(t>=-0.001&&t<=1.001) out.push({t:t,l:shortNum(v),big:true});
-    }
-    return out;
-  }
-  if(o.kind==='logicle'||o.kind==='asinh'){
-    out.push({t:o.pos(0),l:'0',big:true});
-    for(var sg=1;sg>=-1;sg-=2)
-      for(k=1;k<=6;k++){
-        v=sg*Math.pow(10,k); t=o.pos(v);
-        if(t<0.012||t>0.988) continue;
-        out.push({t:t,l:(sg<0?'-10':'10')+sup(k),big:true});
-        for(var m=2;m<=9;m++){
-          var tm=o.pos(sg*m*Math.pow(10,k-1));
-          if(tm>0.012&&tm<0.988) out.push({t:tm,l:'',big:false});
-        }
-      }
-    return out;
-  }
-  for(k=Math.ceil(o.l0);k<=Math.floor(o.l1);k++){
-    t=o.pos(Math.pow(10,k));
-    out.push({t:t,l:'10'+sup(k),big:true});
-    for(var mm=2;mm<=9;mm++){
-      var t2=o.pos(mm*Math.pow(10,k));
-      if(t2>0&&t2<1) out.push({t:t2,l:'',big:false});
-    }
-  }
-  return out;
-}
