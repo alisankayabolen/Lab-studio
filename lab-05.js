@@ -1,4 +1,252 @@
 
+
+/* ==================================================================
+   KOMPANZASYON MATRİSİ — tek-boyalı kontrol dosyalarından
+   Her kontrol tüpünde o boyanın negatif ve pozitif popülasyonu ayrılır;
+   katsayı = (pozitif ortanca − negatif ortanca)_j / (aynısı)_i
+   ================================================================== */
+var CMP={files:[], unst:null, M:null, names:[], err:'', busy:0};
+
+/* bir kanalı iki popülasyona böl: logicle konumlarında Otsu */
+function cmpSplit(col,par){
+  var s=mkScale('logicle',par,150),n=col.length;
+  var pos=new Float64Array(n),i;
+  for(i=0;i<n;i++) pos[i]=s.pos(col[i]);
+  /* otsu ham diziyi alır: (dizi, uzunluk, alt, üst) → eşiği aynı birimde döner */
+  var th=otsu(pos,n,0,1);
+  var neg=[],po=[];
+  for(i=0;i<n;i++) (pos[i]>th?po:neg).push(i);
+  return {th:th, neg:neg, pos:po};
+}
+function medianOf(col,idx){
+  if(!idx.length) return null;
+  var v=new Float64Array(idx.length);
+  for(var i=0;i<idx.length;i++) v[i]=col[idx[i]];
+  Array.prototype.sort.call(v,function(a,b){return a-b;});
+  var m=v.length>>1;
+  return v.length%2?v[m]:(v[m-1]+v[m])/2;
+}
+/* bir tek-boyalı dosyadan satır çıkar */
+/* dayanıklı yayılım: medyan mutlak sapma */
+function madOf(col,idx,med){
+  if(idx.length<10) return 0;
+  var v=new Float64Array(idx.length),i;
+  for(i=0;i<idx.length;i++) v[i]=Math.abs(col[idx[i]]-med);
+  Array.prototype.sort.call(v,function(a,b){return a-b;});
+  return v[v.length>>1]*1.4826;
+}
+function cmpRow(D,pi,chans,unst){
+  var sp=cmpSplit(D.cols[pi],D.pars[pi]);
+  if(sp.pos.length<50) return {err:T('Pozitif popülasyon çok küçük')};
+  /* Otsu gürültüyü de ikiye böler; ayrımın gerçek olduğunu doğrula.
+     Pozitif ortanca, negatifin yayılımının 5 katı kadar yukarıda olmalı. */
+  if(sp.neg.length>=50){
+    var mNeg=medianOf(D.cols[pi],sp.neg), mPos=medianOf(D.cols[pi],sp.pos);
+    var sdNeg=madOf(D.cols[pi],sp.neg,mNeg);
+    if(!(mPos-mNeg>5*sdNeg&&sdNeg>0))
+      return {err:T('Bu tüpte gerçek bir pozitif popülasyon yok')};
+  }
+  var useNeg=sp.neg.length>=50;
+  var row=[],i;
+  var base=function(ci){
+    if(useNeg) return medianOf(D.cols[ci],sp.neg);
+    if(unst&&unst.map[chans[ci]]!=null) return unst.map[chans[ci]];
+    return 0;
+  };
+  var di=medianOf(D.cols[pi],sp.pos)-base(pi);
+  if(!(di>0)) return {err:T('Pozitif ile negatif arasında fark yok')};
+  for(i=0;i<chans.length;i++){
+    var ci=D.pars.findIndex(function(p){ return p.n===chans[i]; });
+    if(ci<0){ row.push(i===pi?1:0); continue; }
+    row.push(ci===pi?1:(medianOf(D.cols[ci],sp.pos)-base(ci))/di);
+  }
+  return {row:row, nPos:sp.pos.length, nNeg:sp.neg.length, useNeg:useNeg,
+          spread:di};
+}
+/* en çok ayrışan kanalı birincil kabul et */
+function cmpGuess(D){
+  var best=-1,bi=-1;
+  D.pars.forEach(function(p,i){
+    if(/^(FSC|SSC|TIME)/i.test(p.n)) return;
+    var sp=cmpSplit(D.cols[i],p);
+    if(sp.pos.length<50||sp.neg.length<50) return;
+    var d=medianOf(D.cols[i],sp.pos)-medianOf(D.cols[i],sp.neg);
+    var sc=d>0?d*Math.min(sp.pos.length,sp.neg.length):0;
+    if(sc>best){ best=sc; bi=i; }
+  });
+  if(bi<0) D.pars.forEach(function(p,i){ if(bi<0&&!/^(FSC|SSC|TIME)/i.test(p.n)) bi=i; });
+  return bi;
+}
+/* matrisi kur */
+function cmpBuild(){
+  CMP.err='';
+  var fl=CMP.files.filter(function(f){ return f.D&&f.pi>=0; });
+  if(fl.length<2){ CMP.M=null; CMP.err=T('En az iki tek-boyalı kontrol gerekir.'); return; }
+  var names=fl.map(function(f){ return f.D.pars[f.pi].n; });
+  var dup=names.filter(function(v,i){ return names.indexOf(v)!==i; });
+  if(dup.length){ CMP.M=null; CMP.err=T('Aynı kanal iki kez birincil seçilmiş: ')+dup[0]; return; }
+
+  var unst=null;
+  if(CMP.unst&&CMP.unst.D){
+    unst={map:{}};
+    CMP.unst.D.pars.forEach(function(p,i){
+      var all=[]; for(var k=0;k<CMP.unst.D.n;k++) all.push(k);
+      unst.map[p.n]=medianOf(CMP.unst.D.cols[i],all);
+    });
+  }
+  var M=[],info=[];
+  for(var i=0;i<fl.length;i++){
+    var r=cmpRow(fl[i].D,fl[i].pi,names,unst);
+    if(r.err){ CMP.M=null; CMP.err=fl[i].name+': '+r.err; return; }
+    M.push(r.row); info.push(r);
+  }
+  CMP.M=M; CMP.names=names; CMP.info=info;
+}
+/* kurulan matrisi açık dosyaya uygula */
+function cmpApply(){
+  if(!CMP.M||!FLOW.D){ toast(T('Önce bir veri dosyası açın')); return; }
+  var idx=CMP.names.map(function(n){
+    return FLOW.D.pars.findIndex(function(p){ return p.n===n; });
+  });
+  if(idx.indexOf(-1)>=0){
+    toast(T('Kanal adları veri dosyasıyla uyuşmuyor'));
+    return;
+  }
+  FLOW.D.spill={names:CMP.names.slice(), M:CMP.M.map(function(r){return r.slice();}),
+                idx:idx, n:CMP.names.length, built:true};
+  if(fcsCompensate(FLOW.D)){
+    FLOW.comp=true; gateEvalAll(); renderAna();
+    toast(T('Kompanzasyon uygulandı'));
+  } else toast(T('Spillover matrisi tersine çevrilemedi'));
+}
+
+/* ---------------- kompanzasyon kurma arayüzü ---------------- */
+function showComp(){
+  var h='<div class="note sm">'+T('Her boya için yalnız o boyayı taşıyan bir tüp çekin. Her dosyada o kanalın hem negatif hem pozitif hücresi olsun — katsayı ikisinin farkından çıkıyor.')+'</div>';
+  h+='<input type="file" class="inp" multiple accept=".fcs,.lmd" onchange="cmpAdd(this,0)">';
+  h+='<div class="note sm">'+T('İsteğe bağlı: boyasız kontrol. Bir tüpte negatif popülasyon yoksa taban olarak kullanılır.')+'</div>';
+  h+='<input type="file" class="inp" accept=".fcs,.lmd" onchange="cmpAdd(this,1)">';
+  if(CMP.busy) h+='<div class="note">'+T('okunuyor…')+'</div>';
+  if(CMP.unst) h+='<div class="lanerow"><span>'+T('boyasız')+': '+esc(trunc(CMP.unst.name,20))+
+    '</span><button class="btn xs ghost" onclick="CMP.unst=null;cmpBuild();reComp()">×</button></div>';
+
+  CMP.files.forEach(function(f,i){
+    h+='<div class="lanerow"><span>'+esc(trunc(f.name,16))+'</span>';
+    if(f.D){
+      h+='<select class="inp sm" style="max-width:140px" onchange="CMP.files['+i+
+         '].pi=+this.value;cmpBuild();reComp()">'+
+         f.D.pars.map(function(p,k){
+           return '<option value="'+k+'"'+(f.pi===k?' selected':'')+'>'+esc(p.n)+'</option>';
+         }).join('')+'</select>';
+    } else h+='<span class="tag bad">'+esc(f.err||'?')+'</span>';
+    h+='<button class="btn xs ghost" onclick="cmpDel('+i+')">×</button></div>';
+  });
+
+  if(CMP.err) h+='<div class="err">'+esc(CMP.err)+'</div>';
+  if(CMP.M){
+    h+='<div class="lanerow" style="margin-top:10px"><b>'+T('Spillover matrisi')+'</b>'+
+       '<span>'+T('satır = veren kanal')+'</span></div>';
+    h+='<div class="scrollx"><table class="mx"><tr><th></th>'+
+       CMP.names.map(function(n){ return '<th>'+esc(trunc(n,7))+'</th>'; }).join('')+'</tr>';
+    CMP.M.forEach(function(r,i){
+      h+='<tr><th>'+esc(trunc(CMP.names[i],7))+'</th>'+
+         r.map(function(v,j){
+           var pc=v*100;
+           var cls=i===j?'d':(pc>=50?'hi':(pc>=10?'md':''));
+           return '<td class="'+cls+'">'+(i===j?'—':pc.toFixed(1)+'%')+'</td>';
+         }).join('')+'</tr>';
+    });
+    h+='</table></div>';
+    CMP.info.forEach(function(r,i){
+      if(!r.useNeg) h+='<div class="note warn sm">'+esc(CMP.names[i])+': '+
+        T('bu tüpte negatif popülasyon yok, boyasız kontrol taban alındı')+'</div>';
+      if(r.nPos<500) h+='<div class="note warn sm">'+esc(CMP.names[i])+': '+
+        T('pozitif olay az')+' ('+r.nPos+') — '+T('katsayı oynak olur')+'</div>';
+    });
+    var mx=0;
+    CMP.M.forEach(function(r,i){ r.forEach(function(v,j){ if(i!==j&&v>mx) mx=v; }); });
+    if(mx>0.9) h+='<div class="note warn sm">'+T('Bir kanal diğerine %90\'dan fazla taşıyor. Bu genelde yanlış birincil kanal seçimi ya da aynı boyanın iki tüpte bulunması demektir.')+'</div>';
+    h+='<button class="btn sm" onclick="cmpApply()">'+T('Açık dosyaya uygula')+'</button>';
+  }
+  h+='<button class="btn sm ghost" onclick="showLearn(\'flow-comp\')">'+T('Kompanzasyon nedir?')+'</button>';
+  openSheet('<h2>'+T('Kompanzasyon matrisi kur')+'</h2>'+h);
+}
+function reComp(){ if($('sheetbody')) showComp(); }
+function cmpAdd(inp,isUnst){
+  var fs=inp&&inp.files; if(!fs||!fs.length) return;
+  var left=fs.length;
+  CMP.busy+=left; reComp();
+  Array.prototype.forEach.call(fs,function(f){
+    var r=new FileReader();
+    r.onload=function(){
+      var rec={name:f.name,D:null,err:'',pi:-1};
+      try{ rec.D=fcsParse(r.result); rec.pi=cmpGuess(rec.D); }
+      catch(e){ rec.err=e.message; }
+      if(isUnst) CMP.unst=rec; else CMP.files.push(rec);
+      CMP.busy--; if(!--left||CMP.busy<=0){ CMP.busy=Math.max(0,CMP.busy); cmpBuild(); }
+      reComp();
+    };
+    r.onerror=function(){ CMP.busy--; left--; reComp(); };
+    r.readAsArrayBuffer(f);
+  });
+  inp.value='';
+}
+function cmpDel(i){ CMP.files.splice(i,1); cmpBuild(); reComp(); }
+
+/* örnek: üç tek-boyalı tüp + boyasız üret */
+function cmpSampleFiles(){
+  var chans=[['FITC-A','GFP'],['PE-A','mCherry'],['APC-A','AF647']];
+  var spill=[[1,0.18,0.02],[0,1,0.11],[0.01,0.03,1]];
+  CMP.files=[]; CMP.unst=null; CMP.err='';
+  for(var k=0;k<3;k++) CMP.files.push(cmpMakeTube(k,chans,spill));
+  CMP.unst=cmpMakeTube(-1,chans,spill);
+  CMP.files.forEach(function(f){ f.pi=cmpGuess(f.D); });
+  cmpBuild(); reComp();
+}
+function cmpMakeTube(k,chans,spill){
+  var N=20000,r=rng(5000+k*17),g=gaussOf(r);
+  var cols=[new Float32Array(N),new Float32Array(N)];
+  chans.forEach(function(){ cols.push(new Float32Array(N)); });
+  var tru=[];
+  for(var i=0;i<N;i++){
+    cols[0][i]=70000+g()*11000; cols[1][i]=45000+g()*10000;
+    var t=[0,0,0];
+    if(k>=0&&r()<0.45) t[k]=Math.exp(Math.log(9000)+g()*0.4);
+    tru.push(t);
+  }
+  for(i=0;i<N;i++) for(var j=0;j<3;j++){
+    var v=g()*110+40;
+    for(var m=0;m<3;m++) v+=tru[i][m]*spill[m][j];
+    cols[2+j][i]=v;
+  }
+  var pars=[['FSC-A',''],['SSC-A','']].concat(chans);
+  var kv={'$MODE':'L','$DATATYPE':'F','$BYTEORD':'1,2,3,4','$PAR':String(pars.length),'$TOT':String(N)};
+  pars.forEach(function(p,q){
+    kv['$P'+(q+1)+'B']='32'; kv['$P'+(q+1)+'R']='262144'; kv['$P'+(q+1)+'E']='0,0';
+    kv['$P'+(q+1)+'N']=p[0]; if(p[1]) kv['$P'+(q+1)+'S']=p[1];
+  });
+  var tA=58,s='/';
+  for(var key in kv) s+=key+'/'+kv[key]+'/';
+  var tB=tA+s.length-1,dA=tB+1,dB=dA+N*pars.length*4-1;
+  var buf=new ArrayBuffer(dB+1),u=new Uint8Array(buf),dv=new DataView(buf);
+  var put=function(x,o){ for(var q=0;q<x.length;q++) u[o+q]=x.charCodeAt(q); };
+  var f8=function(v){ v=String(v); while(v.length<8) v=' '+v; return v; };
+  put('FCS3.1  ',0);
+  put(f8(tA),10); put(f8(tB),18); put(f8(dA),26); put(f8(dB),34); put(f8(0),42); put(f8(0),50);
+  put(s,tA);
+  var o=dA;
+  for(i=0;i<N;i++) for(j=0;j<pars.length;j++){ dv.setFloat32(o,cols[j][i],true); o+=4; }
+  return {name:(k<0?'ornek_boyasiz.fcs':'ornek_tek_'+chans[k][0]+'.fcs'),
+          D:fcsParse(buf), err:'', pi:-1};
+}
+
+/* ==================================================================
+   MOI / viral titre
+   Titre (TU/mL) = (transdüksiyon anındaki hücre × pozitif oran) / hacim(mL)
+   Pozitif oran yalnız doğrusal bölgede (<%20) güvenilir: üstünde bir
+   hücreye birden çok partikül düşer ve TU sayısı eksik çıkar.
+   ================================================================== */
+function gvs(id){ var e=$(id); return e?e.value:''; }
 function numLoose(v,def){
   if(v==null) return def;
   var s=String(v).trim().replace(/\s/g,'').replace(',','.')
