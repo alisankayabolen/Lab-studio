@@ -316,6 +316,22 @@ var EN={
  'kutuyu sil':'clear the box',
  'nesne':'objects',
  'okunuyor…':'reading...',
+ /* çoklu örnek, eksen aralığı, serbest grafik */
+ 'Bu bir FCS dosyası değil. Sitometreden .fcs dosyasını, CytoFLEX deneyi için .xit dosyasını seçin.':
+   'This is not an FCS file. Choose the .fcs file from the cytometer, or the .xit file for a CytoFLEX experiment.',
+ 'örnekler':'samples',
+ 'bunu kapat':'close this one',
+ 'Gate\'ler ve grafikler tüm örneklerde ortaktır; örnek değiştirince yeniden hesaplanır.':
+   'Gates and plots are shared across all samples; they are recomputed when you switch sample.',
+ 'En fazla sekiz grafik':'Eight plots at most',
+ 'kanal yok':'channel missing',
+ 'eksen aralığı':'axis range',
+ 'otomatik':'auto',
+ 'sığdır':'fit',
+ 'gösterilen':'showing',
+ '+ grafik ekle':'+ add plot',
+ 'Yeni grafik tüm olaylarla açılır; üstünden istediğin kapıyı seçebilirsin.':
+   'A new plot opens with all events; pick any gate from the selector above it.',
  /* CytExpert deney dosyası */
  'CytExpert deneyi':'CytExpert experiment',
  'Bu dosya deneyin ayarlarını tutar, olay verisini değil. Veri, aynı adlı klasördeki .fcs dosyalarındadır.':
@@ -936,32 +952,4 @@ function exportAll(){
            'application/json');
     toast(T('Dışa aktarıldı'));
   });
-}
-function importAll(inp){
-  var f=inp&&inp.files&&inp.files[0]; if(!f) return;
-  var r=new FileReader();
-  r.onload=function(){
-    var j;
-    try{ j=JSON.parse(r.result); }catch(e){ toast(T('Dosya okunamadı')); return; }
-    if(!j||(j.app!=='tezgah'&&j.app!=='lab-studio')){ toast(T('Bu bir Lab Studio yedeği değil')); return; }
-    var n=0, jobs=[];
-    COLLS.forEach(function(c){
-      (j[c]||[]).forEach(function(o){ if(o&&o.id){ n++; jobs.push(Store.put(c,o)); } });
-    });
-    Promise.all(jobs).then(function(){
-      toast(n+' '+T('kayıt geri yüklendi')); renderAll(); statsInto();
-    },function(){ toast(T('Geri yükleme kısmen başarısız')); renderAll(); });
-  };
-  r.readAsText(f);
-}
-
-/* ---------------- açılış ---------------- */
-function boot(){
-  document.documentElement.lang=LANG;
-  try{ var aa=localStorage.getItem('tezgah:ana'); if(aa) ANA=aa; }catch(e){}
-  var t=null; try{ t=localStorage.getItem('tezgah:tab'); }catch(e){}
-  if(t&&TABS.some(function(x){return x[0]===t;})) TAB=t;
-  seedProtocols().then(function(){ renderAll(); });
-  document.addEventListener('visibilitychange',function(){ if(document.hidden) runFlush(); });
-  window.addEventListener('pagehide',runFlush);
 }
