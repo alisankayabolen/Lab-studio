@@ -1,4 +1,32 @@
 
+function importAll(inp){
+  var f=inp&&inp.files&&inp.files[0]; if(!f) return;
+  var r=new FileReader();
+  r.onload=function(){
+    var j;
+    try{ j=JSON.parse(r.result); }catch(e){ toast(T('Dosya okunamadı')); return; }
+    if(!j||(j.app!=='tezgah'&&j.app!=='lab-studio')){ toast(T('Bu bir Lab Studio yedeği değil')); return; }
+    var n=0, jobs=[];
+    COLLS.forEach(function(c){
+      (j[c]||[]).forEach(function(o){ if(o&&o.id){ n++; jobs.push(Store.put(c,o)); } });
+    });
+    Promise.all(jobs).then(function(){
+      toast(n+' '+T('kayıt geri yüklendi')); renderAll(); statsInto();
+    },function(){ toast(T('Geri yükleme kısmen başarısız')); renderAll(); });
+  };
+  r.readAsText(f);
+}
+
+/* ---------------- açılış ---------------- */
+function boot(){
+  document.documentElement.lang=LANG;
+  try{ var aa=localStorage.getItem('tezgah:ana'); if(aa) ANA=aa; }catch(e){}
+  var t=null; try{ t=localStorage.getItem('tezgah:tab'); }catch(e){}
+  if(t&&TABS.some(function(x){return x[0]===t;})) TAB=t;
+  seedProtocols().then(function(){ renderAll(); });
+  document.addEventListener('visibilitychange',function(){ if(document.hidden) runFlush(); });
+  window.addEventListener('pagehide',runFlush);
+}
 
 /* ==================================================================
    PROTOKOLLER
@@ -1029,18 +1057,4 @@ function calcSpin(from){
   else { var rpm=parseFloat(er.value)||0; ec.value=Math.round(k*rpm*rpm); }
   var r2=parseFloat(er.value)||0;
   o.innerHTML=kvr(T('Bu rotorda'),num(Math.round(r2))+' rpm = '+num(Math.round(k*r2*r2))+' × g',1);
-}
-function calcAbx(){
-  var v=gv('amv'), o=$('aout'); if(!o)return;
-  var h='';
-  for(var i=0;i<ABX.length;i++){
-    var a=ABX[i], w=a[3]||a[4], host=a[3]?T('bakteri'):T('memeli');
-    var ul=(w/1000)*v/a[1]*1000;
-    h+='<div class="row" style="cursor:default"><div class="main">'+
-       '<div class="nm">'+T(a[0])+'</div><div class="meta">'+w+' µg/mL · '+host+
-       ' · '+T('stok')+' '+a[1]+' mg/mL · '+T(a[2])+'</div></div>'+
-       '<div class="rt"><b>'+(ul<1000?ul.toFixed(1)+' µL':(ul/1000).toFixed(2)+' mL')+'</b></div></div>';
-  }
-  o.innerHTML=h+'<div class="note sm">'+
-    T('Memeli seçim derişimleri hücre hattına göre çok değişir — her yeni hat için öldürme eğrisi çıkarın.')+'</div>';
 }
