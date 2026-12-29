@@ -316,6 +316,26 @@ var EN={
  'kutuyu sil':'clear the box',
  'nesne':'objects',
  'okunuyor…':'reading...',
+ /* CytExpert deney dosyası */
+ 'CytExpert deneyi':'CytExpert experiment',
+ 'Bu dosya deneyin ayarlarını tutar, olay verisini değil. Veri, aynı adlı klasördeki .fcs dosyalarındadır.':
+   'This file holds the experiment settings, not the event data. The data is in the .fcs files in the folder of the same name.',
+ 'kanallar':'channels',
+ 'kompanzasyon':'compensation',
+ 'tanımlı değil (birim matris)':'not set (identity matrix)',
+ 'matris':'matrix',
+ 'uygula':'apply',
+ 'tüpler':'tubes',
+ 'Bu tüpleri açmak için yukarıdan klasördeki .fcs dosyalarını seçin; hepsini birden seçebilirsiniz.':
+   'To open these tubes, choose the .fcs files from that folder above; you can select them all at once.',
+ 'Sitometreden aldığınız .fcs dosyasını seçin. FCS 2.0, 3.0 ve 3.1, liste modu okunur. Birden çok tüpü aynı anda seçebilirsiniz.':
+   'Choose the .fcs file from your cytometer. FCS 2.0, 3.0 and 3.1, list mode, are read. You can select several tubes at once.',
+ 'Deney dosyası okunamadı: ':'Could not read the experiment file: ',
+ 'Önce bir .fcs tüpü açın':'Open a .fcs tube first',
+ 'Matris birim; uygulanacak bir şey yok':'The matrix is the identity; there is nothing to apply',
+ 'Matris kanallarla eşleşmedi':'The matrix did not match the channels',
+ 'Kompanzasyon uygulanamadı':'Compensation could not be applied',
+ 'Grafik':'Plot',
  'piksel':'pixels',
  'taban çizgisi penceresi':'baseline window',
  'İki görüntünün boyutu farklı; aynı alanı kapsadıklarından emin olun.':'The two images differ in size; make sure they cover the same field.',
@@ -945,14 +965,3 @@ function boot(){
   document.addEventListener('visibilitychange',function(){ if(document.hidden) runFlush(); });
   window.addEventListener('pagehide',runFlush);
 }
-
-/* ==================================================================
-   PROTOKOLLER
-   Her kayıt kaynağını ve lisansını taşır: hangisinin nereden geldiği
-   ve yeniden dağıtılabilir olup olmadığı kartın üstünde yazar.
-   ================================================================== */
-var PCATS=[['dna','DNA / RNA'],['clone','Klonlama'],['cell','Hücre kültürü'],
-           ['virus','Virüs'],['ev','EV / eksozom'],['prot','Protein'],
-           ['qpcr','qPCR'],['assay','Ölçüm / raportör'],['other','Diğer']];
-function catName(k){ for(var i=0;i<PCATS.length;i++) if(PCATS[i][0]===k) return T(PCATS[i][1]);
-                     return T('Diğer'); }
