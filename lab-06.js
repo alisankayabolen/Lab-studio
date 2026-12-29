@@ -1,5 +1,196 @@
 
 
+/* ---------- koloni plakası ---------- */
+function sampleColony(){
+  var W=720,H=720,r=rng(20251216),g=gaussOf(r);
+  var im=new Float32Array(W*H),cx=W/2,cy=H/2,R=W*0.70,x,y,i;
+  /* kırpılmış plaka fotoğrafı gibi: sert kenar yok, yalnız yumuşak vinyet.
+     Sert kenar koyarsak halka parçalanıp onlarca sahte koloni sayılıyor. */
+  for(y=0;y<H;y++) for(x=0;x<W;x++){
+    var dx=(x-cx)/R,dy=(y-cy)/R;
+    im[y*W+x]=50000-11000*(dx*dx+dy*dy);
+  }
+  /* koloniler: arka plandan koyu gauss çukurları */
+  var put=[],tries=0,n=0;
+  function place(px,py,rad,dep){
+    var x0=Math.max(0,(px-rad*3)|0),x1=Math.min(W,(px+rad*3)|0);
+    var y0=Math.max(0,(py-rad*3)|0),y1=Math.min(H,(py+rad*3)|0);
+    for(var yy=y0;yy<y1;yy++) for(var xx=x0;xx<x1;xx++){
+      var ddx=xx-px,ddy=yy-py,dd=(ddx*ddx+ddy*ddy)/(rad*rad);
+      im[yy*W+xx]-=dep*Math.exp(-dd*1.4);
+    }
+  }
+  while(n<84&&tries<4000){
+    tries++;
+    var px=34+r()*(W-68),py=34+r()*(H-68),rad=5+r()*6.5;
+    var clash=false;
+    for(i=0;i<put.length;i++){
+      var q=put[i],dd=Math.hypot(px-q[0],py-q[1]);
+      if(dd<(rad+q[2])*1.35){ clash=true; break; }
+    }
+    if(clash) continue;
+    place(px,py,rad,22000+r()*9000);
+    put.push([px,py,rad]); n++;
+  }
+  /* üç değen çift — ayırma eşiğini denemek için */
+  for(i=0;i<3&&i<put.length;i++){
+    var p=put[i*7%put.length];
+    place(p[0]+p[2]*1.5,p[1]+p[2]*0.5,p[2]*0.92,24000);
+    n++;
+  }
+  for(i=0;i<W*H;i++){
+    im[i]+=g()*700;
+    if(im[i]<0)im[i]=0; if(im[i]>65535)im[i]=65535;
+  }
+  SAMPLE.img='colony'; SAMPLE.n=n;
+  sampleSet({w:W,h:H,gray:im},'ornek_koloni.tif');
+  COL.inv=true; COL.bgR=40; COL.thOff=0; COL.minA=8;
+  COL.add=[]; COL.off={};
+  runColony(); renderImg();
+}
+
+/* ---------- agaroz jel ---------- */
+function sampleGel(){
+  var W=640,H=400,r=rng(424242),g=gaussOf(r);
+  var im=new Float32Array(W*H),x,y,i;
+  for(y=0;y<H;y++) for(x=0;x<W;x++)
+    im[y*W+x]=57000-5000*Math.abs(x/W-0.5)*2-2500*(y/H);   /* hafif eşit olmayan zemin */
+  /* 4 kulvar; 1. kulvar merdiven */
+  var lanes=[
+    [[0.10,9000,7],[0.20,11000,7],[0.31,14000,8],[0.44,12000,8],[0.58,10000,9],[0.74,8000,10]],
+    [[0.27,30000,9],[0.55,9000,8]],
+    [[0.27,17000,9],[0.55,21000,8]],
+    [[0.27,6000,9],[0.55,31000,8]]
+  ];
+  lanes.forEach(function(bands,li){
+    var cxl=(li+0.5)/4*W;
+    bands.forEach(function(b){
+      var cyl=0.08*H+b[0]*H*0.82, dep=b[1], sg=b[2];
+      /* kulvar ortasına doğru hafif gülümseme */
+      cyl+=Math.abs(li-1.5)*4;
+      for(y=Math.max(0,(cyl-sg*4)|0);y<Math.min(H,(cyl+sg*4)|0);y++)
+        for(x=Math.max(0,(cxl-52)|0);x<Math.min(W,(cxl+52)|0);x++){
+          var dy=(y-cyl)/sg, dx=(x-cxl)/42;
+          im[y*W+x]-=dep*Math.exp(-dy*dy)*Math.exp(-Math.pow(dx,6));
+        }
+    });
+  });
+  for(i=0;i<W*H;i++){
+    im[i]+=g()*450;
+    if(im[i]<0)im[i]=0; if(im[i]>65535)im[i]=65535;
+  }
+  SAMPLE.img='gel';
+  sampleSet({w:W,h:H,gray:im},'ornek_jel.tif');
+  GEL.lanes=4; GEL.vert=true; GEL.inv=true; GEL.bgR=25; GEL.norm=0;
+  GEL.box={x:W*0.04,y:H*0.05,w:W*0.92,h:H*0.90};
+  runGel(); renderImg();
+}
+
+/* ---------- floresan: pozitif kanal + toplam kanal ---------- */
+function sampleFlu(){
+  var W=600,H=600,r=rng(31337),g=gaussOf(r);
+  var pos=new Float32Array(W*H),tot=new Float32Array(W*H),i;
+  for(i=0;i<W*H;i++){ pos[i]=900; tot[i]=1200; }
+  var cells=[],k;
+  for(k=0;k<150;k++){
+    var px=20+r()*(W-40),py=20+r()*(H-40),rad=8+r()*5;
+    var clash=false;
+    for(i=0;i<cells.length;i++)
+      if(Math.hypot(px-cells[i][0],py-cells[i][1])<(rad+cells[i][2])*1.1){clash=true;break;}
+    if(clash) continue;
+    cells.push([px,py,rad,r()<0.34]);       /* üçte biri GFP pozitif */
+  }
+  function blob(buf,px,py,rad,amp){
+    var x0=Math.max(0,(px-rad*3)|0),x1=Math.min(W,(px+rad*3)|0);
+    var y0=Math.max(0,(py-rad*3)|0),y1=Math.min(H,(py+rad*3)|0);
+    for(var yy=y0;yy<y1;yy++) for(var xx=x0;xx<x1;xx++){
+      var dx=xx-px,dy=yy-py;
+      buf[yy*W+xx]+=amp*Math.exp(-(dx*dx+dy*dy)/(rad*rad)*1.3);
+    }
+  }
+  cells.forEach(function(c){
+    blob(tot,c[0],c[1],c[2],16000+r()*6000);              /* hepsi toplam kanalda */
+    if(c[3]) blob(pos,c[0],c[1],c[2]*0.85,14000+r()*12000); /* pozitifler GFP'de */
+  });
+  /* iki yalancı benek: hücreye denk gelmeyen kir — örtüşme uyarısını göstersin */
+  blob(pos,70,540,5,18000); blob(pos,540,60,4.5,16000);
+  for(i=0;i<W*H;i++){
+    pos[i]+=g()*420; tot[i]+=g()*500;
+    if(pos[i]<0)pos[i]=0; if(tot[i]<0)tot[i]=0;
+  }
+  SAMPLE.img='flu'; SAMPLE.cells=cells.length;
+  SAMPLE.cellsPos=cells.filter(function(c){return c[3];}).length;
+  sampleSet({w:W,h:H,gray:pos},'ornek_gfp.tif');
+  FLU.thOff=0; FLU.bgR=30; FLU.minA=12; FLU.tMode='fluo'; FLU.tTh=0; FLU.tMin=40;
+  runFlu();
+  FLU.total={gray:tot,w:W,h:H,name:'ornek_dapi.tif',max:65535};
+  FLU.view='ov';
+  retotal(); renderImg();
+}
+function sampleImg(){
+  if(IMG.mode==='colony') sampleColony();
+  else if(IMG.mode==='gel') sampleGel();
+  else sampleFlu();
+}
+
+/* ---------- FCS: gerçek dosya baytı üretip kendi ayrıştırıcımızdan geçir ---------- */
+function sampleFCSBuf(){
+  var N=40000,r=rng(90210),g=gaussOf(r);
+  var fsc=new Float32Array(N),ssc=new Float32Array(N),
+      fitc=new Float32Array(N),pe=new Float32Array(N),i;
+  for(i=0;i<N;i++){
+    var live=r()<0.80;
+    fsc[i]=live?72000+g()*12000:26000+g()*7000;
+    ssc[i]=live?44000+g()*11000:62000+g()*17000;
+    var gfpPos=live&&r()<0.32, chPos=live&&r()<0.17;
+    var tf=gfpPos?Math.exp(Math.log(9500)+g()*0.42):g()*130+45;
+    var tp=chPos ?Math.exp(Math.log(4200)+g()*0.48):g()*95+30;
+    /* FITC'in %18'i PE kanalına taşsın — kompanzasyon denenebilsin */
+    fitc[i]=tf;
+    pe[i]=tp+tf*0.18;
+  }
+  var pars=[['FSC-A',''],['SSC-A',''],['FITC-A','GFP'],['PE-A','mCherry']];
+  var kv={'$MODE':'L','$DATATYPE':'F','$BYTEORD':'1,2,3,4','$PAR':'4','$TOT':String(N),
+          '$CYT':'Ornek','$DATE':'16-DEC-2026','$SPILLOVER':'2,FITC-A,PE-A,1,0.18,0,1'};
+  pars.forEach(function(p,k){
+    kv['$P'+(k+1)+'B']='32'; kv['$P'+(k+1)+'R']='262144'; kv['$P'+(k+1)+'E']='0,0';
+    kv['$P'+(k+1)+'N']=p[0]; if(p[1]) kv['$P'+(k+1)+'S']=p[1];
+  });
+  var tA=58;
+  function txt(dA,dB){
+    var o='/',k2=Object.assign({},kv,{'$BEGINDATA':String(dA),'$ENDDATA':String(dB)});
+    for(var k in k2) o+=k+'/'+k2[k]+'/';
+    return o;
+  }
+  var t=txt(0,0),tB,dA,dB;
+  for(var pass=0;pass<3;pass++){
+    tB=tA+t.length-1; dA=tB+1; dB=dA+N*4*4-1; t=txt(dA,dB);
+  }
+  tB=tA+t.length-1; dA=tB+1; dB=dA+N*4*4-1;
+  var buf=new ArrayBuffer(dB+1),u=new Uint8Array(buf),dv=new DataView(buf);
+  function put(s,o){ for(var j=0;j<s.length;j++) u[o+j]=s.charCodeAt(j); }
+  function f8(v){ v=String(v); while(v.length<8) v=' '+v; return v; }
+  put('FCS3.1  ',0);
+  put(f8(tA),10); put(f8(tB),18); put(f8(dA),26); put(f8(dB),34);
+  put(f8(0),42); put(f8(0),50);
+  put(t,tA);
+  var cols=[fsc,ssc,fitc,pe],o=dA;
+  for(i=0;i<N;i++) for(var c=0;c<4;c++){ dv.setFloat32(o,cols[c][i],true); o+=4; }
+  return buf;
+}
+function sampleFCS(){
+  var D;
+  try{ D=fcsParse(sampleFCSBuf()); }
+  catch(e){ FLOW.err=e.message; renderFlow(); return; }
+  FLOW.D=D; FLOW.name='ornek_transfeksiyon.fcs'; FLOW.err='';
+  FLOW.comp=false; FLOW.gates=[]; panelReset();
+  var P0=FLOW.panels[0];
+  P0.xi=0; P0.yi=1; P0.xk='lin'; P0.yk='lin'; P0.view='den'; P0.mode='poly';
+  FLOW.sub=D.n>150000?2:1;
+  FLOW.sample=true; SAMPLE.flow=true;
+  renderFlow();
+}
+
 /* ==================================================================
    ÖĞREN — modüllerin arkasındaki teknik bilgi.
    İçerik iki dilde doğrudan yazılı (tr/en), T() sözlüğünden geçmez.
