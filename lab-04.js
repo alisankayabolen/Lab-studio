@@ -1,4 +1,69 @@
 
+
+/* bir kanal için dönüşüm nesnesi */
+function mkScale(kind,par,cof){
+  var hi=par.max, lo=par.min;
+  var o={kind:kind,lo:lo,hi:hi};
+  if(kind==='logicle'){
+    var Tp=Math.max(par.R||0,hi,10);
+    o.L=mkLogicle(Tp,4.5,lo);
+    o.pos=function(v){ return logiclPos(o.L,v); };
+    o.val=function(t){ return logiclVal(o.L,t); };
+  } else if(kind==='asinh'){
+    var c=cof||150;
+    o.cof=c;
+    var a=Math.asinh(lo/c), b=Math.asinh(hi/c), d=(b-a)||1;
+    o.pos=function(v){ return (Math.asinh(v/c)-a)/d; };
+    o.val=function(t){ return Math.sinh(a+t*d)*c; };
+  } else if(kind==='log'){
+    var l0=Math.log(Math.max(lo,1))/Math.LN10;
+    var l1=Math.log(Math.max(hi,10))/Math.LN10;
+    if(l1<=l0) l1=l0+1;
+    o.pos=function(v){ return v<=0?0:Math.min(1,Math.max(0,
+             (Math.log(v)/Math.LN10-l0)/(l1-l0))); };
+    o.val=function(t){ return Math.pow(10,l0+t*(l1-l0)); };
+    o.l0=l0; o.l1=l1;
+  } else {
+    var s=(hi-lo)||1;
+    o.pos=function(v){ return (v-lo)/s; };
+    o.val=function(t){ return lo+t*s; };
+  }
+  return o;
+}
+/* eksen işaretleri */
+function scaleTicks(o){
+  var out=[],k,v,t;
+  if(o.kind==='lin'){
+    var step=nicePow((o.hi-o.lo)/4);
+    for(v=Math.ceil(o.lo/step)*step; v<=o.hi; v+=step){
+      t=o.pos(v); if(t>=-0.001&&t<=1.001) out.push({t:t,l:shortNum(v),big:true});
+    }
+    return out;
+  }
+  if(o.kind==='logicle'||o.kind==='asinh'){
+    out.push({t:o.pos(0),l:'0',big:true});
+    for(var sg=1;sg>=-1;sg-=2)
+      for(k=1;k<=6;k++){
+        v=sg*Math.pow(10,k); t=o.pos(v);
+        if(t<0.012||t>0.988) continue;
+        out.push({t:t,l:(sg<0?'-10':'10')+sup(k),big:true});
+        for(var m=2;m<=9;m++){
+          var tm=o.pos(sg*m*Math.pow(10,k-1));
+          if(tm>0.012&&tm<0.988) out.push({t:tm,l:'',big:false});
+        }
+      }
+    return out;
+  }
+  for(k=Math.ceil(o.l0);k<=Math.floor(o.l1);k++){
+    t=o.pos(Math.pow(10,k));
+    out.push({t:t,l:'10'+sup(k),big:true});
+    for(var mm=2;mm<=9;mm++){
+      var t2=o.pos(mm*Math.pow(10,k));
+      if(t2>0&&t2<1) out.push({t:t2,l:'',big:false});
+    }
+  }
+  return out;
+}
 /* 120.000 yerine 120k — mobil eksende yan yana sığsın */
 function shortNum(v){
   var a=Math.abs(v),b;
@@ -28,7 +93,8 @@ function newPanel(gate){
   return {id:uid(), gate:gate||null, xi:0, yi:1, xk:'logicle', yk:'logicle',
           view:'den', mode:'poly', draw:null};
 }
-var FLOW={D:null,name:'',cof:150,gates:[],panels:[],bins:256,comp:false,sub:1,hot:null};
+var FLOW={D:null,name:'',cof:150,gates:[],panels:[],bins:256,comp:false,sub:1,hot:null,
+          exp:null,tubes:[],ti:-1};
 FLOW.panels=[newPanel(null)];
 /* panel 0 ↔ FLOW kısayolları */
 ['xi','yi','xk','yk','view','mode','draw'].forEach(function(k){
@@ -191,16 +257,69 @@ function flowHist1(nb,P){
    ================================================================== */
 var FM={L:46,R:8,T:8,B:34};          /* çizim alanı kenar boşlukları (CSS px) */
 
+/* CytExpert deney dosyası açıldığında: ne içerdiği ve verinin nerede
+   olduğu. Olay verisi .xit'te durmaz, aynı adlı klasörde durur. */
+function xitCard(){
+  var e=FLOW.exp; if(!e) return '';
+  var h='<div class="srcbox"><b>'+esc(trunc(e.name,30))+'</b> · '+T('CytExpert deneyi');
+  h+='<div class="note sm">'+T('Bu dosya deneyin ayarlarını tutar, olay verisini değil. Veri, aynı adlı klasördeki .fcs dosyalarındadır.')+'</div>';
+  if(e.chans.length)
+    h+='<div class="statrow"><span>'+T('kanallar')+'</span>'+esc(e.chans.join(', '))+'</div>';
+  if(e.M)
+    h+='<div class="statrow"><span>'+T('kompanzasyon')+'</span>'+
+       (e.ident?T('tanımlı değil (birim matris)')
+               :e.M.length+'×'+e.M[0].length+' '+T('matris')+
+                ' <button class="btn sm" onclick="xitComp()">'+T('uygula')+'</button>')+'</div>';
+  if(e.tubes.length){
+    h+='<div class="statrow"><span>'+T('tüpler')+'</span>'+e.tubes.length+'</div>';
+    h+='<div class="note sm">';
+    e.tubes.forEach(function(t,i){
+      var on=tubeIndex(t.file)>=0;
+      h+=(i?' · ':'')+(on?'<b>':'')+esc(t.name)+(on?'</b>':'');
+    });
+    h+='</div>';
+    if(!FLOW.tubes.length)
+      h+='<div class="note sm">'+T('Bu tüpleri açmak için yukarıdan klasördeki .fcs dosyalarını seçin; hepsini birden seçebilirsiniz.')+'</div>';
+  }
+  h+='</div>';
+  return h;
+}
+function tubeIndex(file){
+  for(var i=0;i<FLOW.tubes.length;i++)
+    if(FLOW.tubes[i].name.toLowerCase()===String(file).toLowerCase()) return i;
+  return -1;
+}
+/* birden çok tüp yüklendiğinde aralarında geçiş */
+function tubeRow(){
+  if(FLOW.tubes.length<2) return '';
+  var h='<div class="chips" style="padding:0 14px">';
+  FLOW.tubes.forEach(function(t,i){
+    h+='<button class="chip'+(i===FLOW.ti?' on':'')+'" onclick="flowTube('+i+')">'+
+       esc(trunc(tubeLabel(t.name),18))+'</button>';
+  });
+  return h+'</div>';
+}
+/* deney dosyası varsa tüpün kendi adını göster, dosya adını değil */
+function tubeLabel(file){
+  var e=FLOW.exp,i;
+  if(e) for(i=0;i<e.tubes.length;i++)
+    if(e.tubes[i].file.toLowerCase()===String(file).toLowerCase()) return e.tubes[i].name;
+  return String(file).replace(/\.(fcs|lmd)$/i,'');
+}
+
 function renderFlow(){
   var el=anaTarget(); if(!el) return;
   var h='<div style="padding:0 14px">';
   h+='<div class="btnrow"><button class="btn sm ghost" onclick="sampleFCS()">'+T('Örnek FCS dosyası yükle')+
      '</button><button class="btn sm ghost" onclick="showLearn(\'flow-comp\')">'+T('Nasıl çalışır?')+'</button></div>';
-  h+='<input type="file" class="inp" id="fcFile" accept=".fcs,.lmd,application/octet-stream" onchange="fcsLoad(this)">';
+  h+='<input type="file" class="inp" id="fcFile" multiple '+
+     'accept=".fcs,.lmd,.xit,.xitc,application/octet-stream" onchange="fcsLoad(this)">';
   if(FLOW.busy) h+='<div class="note">'+T('okunuyor…')+'</div>';
   if(FLOW.err) h+='<div class="err">'+esc(FLOW.err)+'</div>';
+  h+=xitCard();
+  h+=tubeRow();
   if(!FLOW.D){
-    h+='<div class="note">'+T('Sitometreden aldığınız .fcs dosyasını seçin. FCS 2.0, 3.0 ve 3.1, liste modu okunur.')+'</div>';
+    h+='<div class="note">'+T('Sitometreden aldığınız .fcs dosyasını seçin. FCS 2.0, 3.0 ve 3.1, liste modu okunur. Birden çok tüpü aynı anda seçebilirsiniz.')+'</div>';
     h+='<div class="note sm">'+T('Örnek dosya: 40.000 olay, FSC/SSC/FITC/PE, canlı ve ölü popülasyon, %32 GFP pozitif, FITC\'ten PE\'ye %18 taşma — kompanzasyonu da denemek için.')+'</div>';
     h+='</div>'; el.innerHTML=h; return;
   }
@@ -521,25 +640,79 @@ function gLabel(x,g,px,py){
    FLOW — dosya, dokunma, gate kurma, çıktı
    ================================================================== */
 function fcsLoad(inp){
-  var f=inp&&inp.files&&inp.files[0]; if(!f) return;
-  FLOW.err=''; FLOW.busy=true; FLOW.name=f.name; renderFlow();
-  var r=new FileReader();
-  r.onerror=function(){ FLOW.busy=false; FLOW.err=T('Dosya okunamadı'); renderFlow(); };
-  r.onload=function(){
-    var D;
-    try{ D=fcsParse(r.result); }
-    catch(e){ FLOW.busy=false; FLOW.err=e.message; renderFlow(); return; }
-    FLOW.busy=false; FLOW.D=D; FLOW.comp=false; FLOW.sample=false;
-    FLOW.gates=[]; panelReset();
-    FLOW.panels[0].xi=0; FLOW.panels[0].yi=Math.min(1,D.pars.length-1);
-    FLOW.sub=D.n>400000?4:D.n>150000?2:1;
-    /* dağılım kanalları doğrusal, floresan kanalları logicle açılsın */
-    FLOW.panels[0].xk=scatterLike(D.pars[FLOW.panels[0].xi])?'lin':'logicle';
-    FLOW.panels[0].yk=scatterLike(D.pars[FLOW.panels[0].yi])?'lin':'logicle';
-    renderFlow();
-  };
-  r.readAsArrayBuffer(f);
+  var list=inp&&inp.files?Array.prototype.slice.call(inp.files):[];
+  if(!list.length) return;
+  var xits=[],fcss=[],i;
+  for(i=0;i<list.length;i++) (xitIsExp(list[i].name)?xits:fcss).push(list[i]);
+
+  FLOW.err=''; FLOW.busy=true; renderFlow();
+  var pending=xits.length+fcss.length, got=new Array(fcss.length);
+  function done(){
+    if(--pending>0) return;
+    FLOW.busy=false;
+    var keep=[];
+    for(var k=0;k<got.length;k++) if(got[k]) keep.push(got[k]);
+    if(keep.length){ FLOW.tubes=keep; FLOW.ti=-1; flowTube(0); }
+    else renderFlow();
+  }
+  xits.forEach(function(f){
+    var r=new FileReader();
+    r.onerror=function(){ FLOW.err=T('Dosya okunamadı'); done(); };
+    r.onload=function(){
+      try{ FLOW.exp=xitParse(r.result,f.name); }
+      catch(e){ FLOW.err=T('Deney dosyası okunamadı: ')+e.message; }
+      done();
+    };
+    r.readAsArrayBuffer(f);
+  });
+  fcss.forEach(function(f,k){
+    var r=new FileReader();
+    r.onerror=function(){ FLOW.err=T('Dosya okunamadı'); done(); };
+    r.onload=function(){ got[k]={name:f.name,buf:r.result}; done(); };
+    r.readAsArrayBuffer(f);
+  });
 }
+
+/* Tüpler arası geçiş. Kanal düzeni aynıysa gate'ler ve grafikler
+   korunur: aynı kapıyı altı tüpe elle yeniden çizmek gerekmesin. */
+function flowTube(i){
+  var t=FLOW.tubes[i]; if(!t) return;
+  var D;
+  try{ D=fcsParse(t.buf); }
+  catch(e){ FLOW.err=e.message; FLOW.ti=i; FLOW.name=t.name; FLOW.D=null; renderFlow(); return; }
+  var same=FLOW.D&&FLOW.D.pars.length===D.pars.length&&FLOW.gates.length&&
+           FLOW.D.pars.every(function(p,k){ return p.n===D.pars[k].n; });
+  FLOW.err=''; FLOW.ti=i; FLOW.name=t.name;
+  FLOW.D=D; FLOW.comp=false; FLOW.sample=false;
+  FLOW.sub=D.n>400000?4:D.n>150000?2:1;
+  if(same){ gateEvalAll(); renderFlow(); return; }
+  FLOW.gates=[]; panelReset();
+  FLOW.panels[0].xi=0; FLOW.panels[0].yi=Math.min(1,D.pars.length-1);
+  /* dağılım kanalları doğrusal, floresan kanalları logicle açılsın */
+  FLOW.panels[0].xk=scatterLike(D.pars[FLOW.panels[0].xi])?'lin':'logicle';
+  FLOW.panels[0].yk=scatterLike(D.pars[FLOW.panels[0].yi])?'lin':'logicle';
+  renderFlow();
+}
+
+/* .xit'teki kompanzasyon matrisini açık tüpe uygula */
+function xitComp(){
+  var e=FLOW.exp,D=FLOW.D;
+  if(!e||!e.M||!D){ toast(T('Önce bir .fcs tüpü açın')); return; }
+  if(e.ident){ toast(T('Matris birim; uygulanacak bir şey yok')); return; }
+  if(e.chans.length!==e.M.length){ toast(T('Matris kanallarla eşleşmedi')); return; }
+  /* .xit etiketi boyanın adı (FITC); FCS'te karşılığı $PnS'te 'FITC-A' */
+  var idx=e.chans.map(function(c){
+    for(var k=0;k<D.pars.length;k++)
+      if((D.pars[k].s||'').toLowerCase()===(c+'-A').toLowerCase()) return k;
+    return -1;
+  });
+  if(idx.indexOf(-1)>=0){ toast(T('Matris kanallarla eşleşmedi')); return; }
+  var prev=D.spill;
+  D.spill={names:idx.map(function(k){ return D.pars[k].n; }),M:e.M,idx:idx,n:idx.length};
+  if(fcsCompensate(D)){ FLOW.comp=true; gateEvalAll(); renderFlow(); toast(T('Kompanzasyon uygulandı')); }
+  else { D.spill=prev; toast(T('Kompanzasyon uygulanamadı')); }
+}
+
 function scatterLike(p){
   return /^(FSC|SSC|TIME)/i.test(p.n)&&!p.logged;
 }
@@ -708,6 +881,130 @@ function flowToNote(){
   try{ if(c) note.img=c.toDataURL('image/jpeg',0.82); }catch(e){}
   Store.put('notes',note).then(function(){ toast(T('Deftere yazıldı')); repaintNotes(); },
     function(){ toast(T('Kaydedilemedi — yer dolmuş olabilir')); });
+}
+
+/* ==================================================================
+   CytExpert deney dosyası (.xit / .xitc)
+   Beckman Coulter CytoFLEX'in deney dosyası. Olay verisi burada
+   DEĞİL: CytExpert, .fcs dosyalarını xit ile aynı adlı klasörde
+   saklar. Dosyanın kendisi .NET BinaryFormatter ile yazılmış bir
+   nesne grafiği; tam bir çözümleyici yazmak yerine tüp listesini,
+   kanal etiketlerini ve kompanzasyon matrisini hedefli çıkarıyoruz.
+   Kaynak: Beckman Coulter, CytoFLEX kullanım kılavuzu (xit + aynı
+   adlı klasör yapısı) ve dosyanın kendi bayt düzeni.
+   ================================================================== */
+
+function xitIsExp(name){ return /\.xitc?s?$/i.test(name||''); }
+
+/* BinaryFormatter: uzunluklar 7 bitlik parçalar hâlinde yazılır */
+function xitVarInt(u8,p){
+  var n=0,s=0,c;
+  for(var k=0;k<5;k++){
+    c=u8[p++]; n|=(c&0x7f)<<s; s+=7;
+    if(!(c&0x80)) return [n,p];
+  }
+  return [-1,p];
+}
+/* 06 <nesneNo:4> <uzunluk> <utf8> biçimindeki dize kaydı */
+function xitStrAt(u8,p){
+  if(u8[p]!==6) return null;
+  var r=xitVarInt(u8,p+5), ln=r[0], q=r[1];
+  if(ln<=0||ln>512||q+ln>u8.length) return null;
+  /* Denetim karakteri taşıyan aday gerçek bir dize değildir: dizi
+     başlıklarının uzunluk alanı da 06 olabiliyor ve filtresiz bir
+     tarayıcı o sahte kaydı okuyup ardından geleni atlıyor. */
+  for(var b=q;b<q+ln;b++) if(u8[b]<0x20) return null;
+  var s;
+  try{ s=new TextDecoder('utf-8',{fatal:true}).decode(u8.subarray(q,q+ln)); }
+  catch(e){ return null; }
+  return {s:s,end:q+ln};
+}
+/* ham bayt araması: alan adları dize kaydı olarak yazılmaz */
+function xitSeek(u8,s,from){
+  var n=s.length,i,j;
+  for(i=from||0;i<=u8.length-n;i++){
+    for(j=0;j<n;j++) if(u8[i+j]!==s.charCodeAt(j)) break;
+    if(j===n) return i;
+  }
+  return -1;
+}
+function xitStrings(u8){
+  var out=[],p=0,r;
+  while(p<u8.length-6){
+    if(u8[p]===6){ r=xitStrAt(u8,p); if(r){ out.push({s:r.s,at:p}); p=r.end; continue; } }
+    p++;
+  }
+  return out;
+}
+/* 07 <no:4> 02 <rank:4=2> <satır:4> <sütun:4> 00 <ilkel> ardından ham sayılar */
+function xitMatrix(u8){
+  var dv=new DataView(u8.buffer,u8.byteOffset,u8.byteLength),p,r,c,t,i,j,M;
+  for(p=0;p<u8.length-26;p++){
+    if(u8[p]!==7||u8[p+5]!==2) continue;
+    if(dv.getInt32(p+6,true)!==2) continue;
+    r=dv.getInt32(p+10,true); c=dv.getInt32(p+14,true);
+    if(r<1||c<1||r>64||c>64) continue;
+    if(u8[p+18]!==0) continue;
+    t=u8[p+19];                       /* 11 = Single, 6 = Double */
+    if(t!==11&&t!==6) continue;
+    var w=(t===11?4:8), base=p+20;
+    if(base+r*c*w>u8.length) continue;
+    M=[];
+    for(i=0;i<r;i++){
+      M.push([]);
+      for(j=0;j<c;j++)
+        M[i].push(t===11?dv.getFloat32(base+(i*c+j)*w,true)
+                        :dv.getFloat64(base+(i*c+j)*w,true));
+    }
+    if(M.every(function(row){ return row.every(function(v){ return isFinite(v); }); }))
+      return M;
+  }
+  return null;
+}
+function xitIdentity(M){
+  if(!M) return false;
+  for(var i=0;i<M.length;i++) for(var j=0;j<M[i].length;j++)
+    if(Math.abs(M[i][j]-(i===j?1:0))>1e-6) return false;
+  return true;
+}
+
+function xitParse(buf,name){
+  var u8=new Uint8Array(buf);
+  var all=xitStrings(u8), i, exp={name:name||'', tubes:[], chans:[], M:null, ident:false};
+
+  /* tüpler: '<ad>.fcs' dizeleri, dosyadaki sıralarıyla, yinelenmeden */
+  var seen={};
+  for(i=0;i<all.length;i++){
+    var s=all[i].s;
+    if(!/\.fcs$/i.test(s)||s.length>120||/[\\\/]/.test(s)) continue;
+    if(seen[s.toLowerCase()]) continue;
+    seen[s.toLowerCase()]=1;
+    /* görünen ad çoğunlukla dosya adından hemen önce gelir */
+    var disp=(i>0&&all[i-1].s===s.replace(/\.fcs$/i,''))?all[i-1].s:s.replace(/\.fcs$/i,'');
+    exp.tubes.push({file:s,name:disp});
+  }
+
+  /* Kanal etiketleri m_ArrayChannelName alanından sonra gelir. Alan
+     adları 06 önekli dize kaydı değil, sınıf tanımının içinde düz
+     yazılıdır; o yüzden bayt düzeyinde arıyoruz. */
+  var at=xitSeek(u8,'m_ArrayChannelName');
+  if(at>=0){
+    for(i=0;i<all.length&&exp.chans.length<32;i++){
+      if(all[i].at<at) continue;
+      var c=all[i].s;
+      if(/^(System|CTG_|m_|<)/.test(c)||/Version=/.test(c)) continue;
+      if(/^[\x20-\x7e]{1,16}$/.test(c)&&!/\.fcs$/i.test(c)){
+        /* dosyada birden çok kompanzasyon bölümü var; ilk tur yeter */
+        if(exp.chans.indexOf(c)>=0) break;
+        exp.chans.push(c);
+      }
+      else if(exp.chans.length) break;
+    }
+  }
+
+  exp.M=xitMatrix(u8);
+  exp.ident=xitIdentity(exp.M);
+  return exp;
 }
 
 /* ==================================================================
@@ -1075,251 +1372,3 @@ function qpSample(){
   QP.sample=true;
   renderQpcr();
 }
-
-/* ==================================================================
-   KOMPANZASYON MATRİSİ — tek-boyalı kontrol dosyalarından
-   Her kontrol tüpünde o boyanın negatif ve pozitif popülasyonu ayrılır;
-   katsayı = (pozitif ortanca − negatif ortanca)_j / (aynısı)_i
-   ================================================================== */
-var CMP={files:[], unst:null, M:null, names:[], err:'', busy:0};
-
-/* bir kanalı iki popülasyona böl: logicle konumlarında Otsu */
-function cmpSplit(col,par){
-  var s=mkScale('logicle',par,150),n=col.length;
-  var pos=new Float64Array(n),i;
-  for(i=0;i<n;i++) pos[i]=s.pos(col[i]);
-  /* otsu ham diziyi alır: (dizi, uzunluk, alt, üst) → eşiği aynı birimde döner */
-  var th=otsu(pos,n,0,1);
-  var neg=[],po=[];
-  for(i=0;i<n;i++) (pos[i]>th?po:neg).push(i);
-  return {th:th, neg:neg, pos:po};
-}
-function medianOf(col,idx){
-  if(!idx.length) return null;
-  var v=new Float64Array(idx.length);
-  for(var i=0;i<idx.length;i++) v[i]=col[idx[i]];
-  Array.prototype.sort.call(v,function(a,b){return a-b;});
-  var m=v.length>>1;
-  return v.length%2?v[m]:(v[m-1]+v[m])/2;
-}
-/* bir tek-boyalı dosyadan satır çıkar */
-/* dayanıklı yayılım: medyan mutlak sapma */
-function madOf(col,idx,med){
-  if(idx.length<10) return 0;
-  var v=new Float64Array(idx.length),i;
-  for(i=0;i<idx.length;i++) v[i]=Math.abs(col[idx[i]]-med);
-  Array.prototype.sort.call(v,function(a,b){return a-b;});
-  return v[v.length>>1]*1.4826;
-}
-function cmpRow(D,pi,chans,unst){
-  var sp=cmpSplit(D.cols[pi],D.pars[pi]);
-  if(sp.pos.length<50) return {err:T('Pozitif popülasyon çok küçük')};
-  /* Otsu gürültüyü de ikiye böler; ayrımın gerçek olduğunu doğrula.
-     Pozitif ortanca, negatifin yayılımının 5 katı kadar yukarıda olmalı. */
-  if(sp.neg.length>=50){
-    var mNeg=medianOf(D.cols[pi],sp.neg), mPos=medianOf(D.cols[pi],sp.pos);
-    var sdNeg=madOf(D.cols[pi],sp.neg,mNeg);
-    if(!(mPos-mNeg>5*sdNeg&&sdNeg>0))
-      return {err:T('Bu tüpte gerçek bir pozitif popülasyon yok')};
-  }
-  var useNeg=sp.neg.length>=50;
-  var row=[],i;
-  var base=function(ci){
-    if(useNeg) return medianOf(D.cols[ci],sp.neg);
-    if(unst&&unst.map[chans[ci]]!=null) return unst.map[chans[ci]];
-    return 0;
-  };
-  var di=medianOf(D.cols[pi],sp.pos)-base(pi);
-  if(!(di>0)) return {err:T('Pozitif ile negatif arasında fark yok')};
-  for(i=0;i<chans.length;i++){
-    var ci=D.pars.findIndex(function(p){ return p.n===chans[i]; });
-    if(ci<0){ row.push(i===pi?1:0); continue; }
-    row.push(ci===pi?1:(medianOf(D.cols[ci],sp.pos)-base(ci))/di);
-  }
-  return {row:row, nPos:sp.pos.length, nNeg:sp.neg.length, useNeg:useNeg,
-          spread:di};
-}
-/* en çok ayrışan kanalı birincil kabul et */
-function cmpGuess(D){
-  var best=-1,bi=-1;
-  D.pars.forEach(function(p,i){
-    if(/^(FSC|SSC|TIME)/i.test(p.n)) return;
-    var sp=cmpSplit(D.cols[i],p);
-    if(sp.pos.length<50||sp.neg.length<50) return;
-    var d=medianOf(D.cols[i],sp.pos)-medianOf(D.cols[i],sp.neg);
-    var sc=d>0?d*Math.min(sp.pos.length,sp.neg.length):0;
-    if(sc>best){ best=sc; bi=i; }
-  });
-  if(bi<0) D.pars.forEach(function(p,i){ if(bi<0&&!/^(FSC|SSC|TIME)/i.test(p.n)) bi=i; });
-  return bi;
-}
-/* matrisi kur */
-function cmpBuild(){
-  CMP.err='';
-  var fl=CMP.files.filter(function(f){ return f.D&&f.pi>=0; });
-  if(fl.length<2){ CMP.M=null; CMP.err=T('En az iki tek-boyalı kontrol gerekir.'); return; }
-  var names=fl.map(function(f){ return f.D.pars[f.pi].n; });
-  var dup=names.filter(function(v,i){ return names.indexOf(v)!==i; });
-  if(dup.length){ CMP.M=null; CMP.err=T('Aynı kanal iki kez birincil seçilmiş: ')+dup[0]; return; }
-
-  var unst=null;
-  if(CMP.unst&&CMP.unst.D){
-    unst={map:{}};
-    CMP.unst.D.pars.forEach(function(p,i){
-      var all=[]; for(var k=0;k<CMP.unst.D.n;k++) all.push(k);
-      unst.map[p.n]=medianOf(CMP.unst.D.cols[i],all);
-    });
-  }
-  var M=[],info=[];
-  for(var i=0;i<fl.length;i++){
-    var r=cmpRow(fl[i].D,fl[i].pi,names,unst);
-    if(r.err){ CMP.M=null; CMP.err=fl[i].name+': '+r.err; return; }
-    M.push(r.row); info.push(r);
-  }
-  CMP.M=M; CMP.names=names; CMP.info=info;
-}
-/* kurulan matrisi açık dosyaya uygula */
-function cmpApply(){
-  if(!CMP.M||!FLOW.D){ toast(T('Önce bir veri dosyası açın')); return; }
-  var idx=CMP.names.map(function(n){
-    return FLOW.D.pars.findIndex(function(p){ return p.n===n; });
-  });
-  if(idx.indexOf(-1)>=0){
-    toast(T('Kanal adları veri dosyasıyla uyuşmuyor'));
-    return;
-  }
-  FLOW.D.spill={names:CMP.names.slice(), M:CMP.M.map(function(r){return r.slice();}),
-                idx:idx, n:CMP.names.length, built:true};
-  if(fcsCompensate(FLOW.D)){
-    FLOW.comp=true; gateEvalAll(); renderAna();
-    toast(T('Kompanzasyon uygulandı'));
-  } else toast(T('Spillover matrisi tersine çevrilemedi'));
-}
-
-/* ---------------- kompanzasyon kurma arayüzü ---------------- */
-function showComp(){
-  var h='<div class="note sm">'+T('Her boya için yalnız o boyayı taşıyan bir tüp çekin. Her dosyada o kanalın hem negatif hem pozitif hücresi olsun — katsayı ikisinin farkından çıkıyor.')+'</div>';
-  h+='<input type="file" class="inp" multiple accept=".fcs,.lmd" onchange="cmpAdd(this,0)">';
-  h+='<div class="note sm">'+T('İsteğe bağlı: boyasız kontrol. Bir tüpte negatif popülasyon yoksa taban olarak kullanılır.')+'</div>';
-  h+='<input type="file" class="inp" accept=".fcs,.lmd" onchange="cmpAdd(this,1)">';
-  if(CMP.busy) h+='<div class="note">'+T('okunuyor…')+'</div>';
-  if(CMP.unst) h+='<div class="lanerow"><span>'+T('boyasız')+': '+esc(trunc(CMP.unst.name,20))+
-    '</span><button class="btn xs ghost" onclick="CMP.unst=null;cmpBuild();reComp()">×</button></div>';
-
-  CMP.files.forEach(function(f,i){
-    h+='<div class="lanerow"><span>'+esc(trunc(f.name,16))+'</span>';
-    if(f.D){
-      h+='<select class="inp sm" style="max-width:140px" onchange="CMP.files['+i+
-         '].pi=+this.value;cmpBuild();reComp()">'+
-         f.D.pars.map(function(p,k){
-           return '<option value="'+k+'"'+(f.pi===k?' selected':'')+'>'+esc(p.n)+'</option>';
-         }).join('')+'</select>';
-    } else h+='<span class="tag bad">'+esc(f.err||'?')+'</span>';
-    h+='<button class="btn xs ghost" onclick="cmpDel('+i+')">×</button></div>';
-  });
-
-  if(CMP.err) h+='<div class="err">'+esc(CMP.err)+'</div>';
-  if(CMP.M){
-    h+='<div class="lanerow" style="margin-top:10px"><b>'+T('Spillover matrisi')+'</b>'+
-       '<span>'+T('satır = veren kanal')+'</span></div>';
-    h+='<div class="scrollx"><table class="mx"><tr><th></th>'+
-       CMP.names.map(function(n){ return '<th>'+esc(trunc(n,7))+'</th>'; }).join('')+'</tr>';
-    CMP.M.forEach(function(r,i){
-      h+='<tr><th>'+esc(trunc(CMP.names[i],7))+'</th>'+
-         r.map(function(v,j){
-           var pc=v*100;
-           var cls=i===j?'d':(pc>=50?'hi':(pc>=10?'md':''));
-           return '<td class="'+cls+'">'+(i===j?'—':pc.toFixed(1)+'%')+'</td>';
-         }).join('')+'</tr>';
-    });
-    h+='</table></div>';
-    CMP.info.forEach(function(r,i){
-      if(!r.useNeg) h+='<div class="note warn sm">'+esc(CMP.names[i])+': '+
-        T('bu tüpte negatif popülasyon yok, boyasız kontrol taban alındı')+'</div>';
-      if(r.nPos<500) h+='<div class="note warn sm">'+esc(CMP.names[i])+': '+
-        T('pozitif olay az')+' ('+r.nPos+') — '+T('katsayı oynak olur')+'</div>';
-    });
-    var mx=0;
-    CMP.M.forEach(function(r,i){ r.forEach(function(v,j){ if(i!==j&&v>mx) mx=v; }); });
-    if(mx>0.9) h+='<div class="note warn sm">'+T('Bir kanal diğerine %90\'dan fazla taşıyor. Bu genelde yanlış birincil kanal seçimi ya da aynı boyanın iki tüpte bulunması demektir.')+'</div>';
-    h+='<button class="btn sm" onclick="cmpApply()">'+T('Açık dosyaya uygula')+'</button>';
-  }
-  h+='<button class="btn sm ghost" onclick="showLearn(\'flow-comp\')">'+T('Kompanzasyon nedir?')+'</button>';
-  openSheet('<h2>'+T('Kompanzasyon matrisi kur')+'</h2>'+h);
-}
-function reComp(){ if($('sheetbody')) showComp(); }
-function cmpAdd(inp,isUnst){
-  var fs=inp&&inp.files; if(!fs||!fs.length) return;
-  var left=fs.length;
-  CMP.busy+=left; reComp();
-  Array.prototype.forEach.call(fs,function(f){
-    var r=new FileReader();
-    r.onload=function(){
-      var rec={name:f.name,D:null,err:'',pi:-1};
-      try{ rec.D=fcsParse(r.result); rec.pi=cmpGuess(rec.D); }
-      catch(e){ rec.err=e.message; }
-      if(isUnst) CMP.unst=rec; else CMP.files.push(rec);
-      CMP.busy--; if(!--left||CMP.busy<=0){ CMP.busy=Math.max(0,CMP.busy); cmpBuild(); }
-      reComp();
-    };
-    r.onerror=function(){ CMP.busy--; left--; reComp(); };
-    r.readAsArrayBuffer(f);
-  });
-  inp.value='';
-}
-function cmpDel(i){ CMP.files.splice(i,1); cmpBuild(); reComp(); }
-
-/* örnek: üç tek-boyalı tüp + boyasız üret */
-function cmpSampleFiles(){
-  var chans=[['FITC-A','GFP'],['PE-A','mCherry'],['APC-A','AF647']];
-  var spill=[[1,0.18,0.02],[0,1,0.11],[0.01,0.03,1]];
-  CMP.files=[]; CMP.unst=null; CMP.err='';
-  for(var k=0;k<3;k++) CMP.files.push(cmpMakeTube(k,chans,spill));
-  CMP.unst=cmpMakeTube(-1,chans,spill);
-  CMP.files.forEach(function(f){ f.pi=cmpGuess(f.D); });
-  cmpBuild(); reComp();
-}
-function cmpMakeTube(k,chans,spill){
-  var N=20000,r=rng(5000+k*17),g=gaussOf(r);
-  var cols=[new Float32Array(N),new Float32Array(N)];
-  chans.forEach(function(){ cols.push(new Float32Array(N)); });
-  var tru=[];
-  for(var i=0;i<N;i++){
-    cols[0][i]=70000+g()*11000; cols[1][i]=45000+g()*10000;
-    var t=[0,0,0];
-    if(k>=0&&r()<0.45) t[k]=Math.exp(Math.log(9000)+g()*0.4);
-    tru.push(t);
-  }
-  for(i=0;i<N;i++) for(var j=0;j<3;j++){
-    var v=g()*110+40;
-    for(var m=0;m<3;m++) v+=tru[i][m]*spill[m][j];
-    cols[2+j][i]=v;
-  }
-  var pars=[['FSC-A',''],['SSC-A','']].concat(chans);
-  var kv={'$MODE':'L','$DATATYPE':'F','$BYTEORD':'1,2,3,4','$PAR':String(pars.length),'$TOT':String(N)};
-  pars.forEach(function(p,q){
-    kv['$P'+(q+1)+'B']='32'; kv['$P'+(q+1)+'R']='262144'; kv['$P'+(q+1)+'E']='0,0';
-    kv['$P'+(q+1)+'N']=p[0]; if(p[1]) kv['$P'+(q+1)+'S']=p[1];
-  });
-  var tA=58,s='/';
-  for(var key in kv) s+=key+'/'+kv[key]+'/';
-  var tB=tA+s.length-1,dA=tB+1,dB=dA+N*pars.length*4-1;
-  var buf=new ArrayBuffer(dB+1),u=new Uint8Array(buf),dv=new DataView(buf);
-  var put=function(x,o){ for(var q=0;q<x.length;q++) u[o+q]=x.charCodeAt(q); };
-  var f8=function(v){ v=String(v); while(v.length<8) v=' '+v; return v; };
-  put('FCS3.1  ',0);
-  put(f8(tA),10); put(f8(tB),18); put(f8(dA),26); put(f8(dB),34); put(f8(0),42); put(f8(0),50);
-  put(s,tA);
-  var o=dA;
-  for(i=0;i<N;i++) for(j=0;j<pars.length;j++){ dv.setFloat32(o,cols[j][i],true); o+=4; }
-  return {name:(k<0?'ornek_boyasiz.fcs':'ornek_tek_'+chans[k][0]+'.fcs'),
-          D:fcsParse(buf), err:'', pi:-1};
-}
-
-/* ==================================================================
-   MOI / viral titre
-   Titre (TU/mL) = (transdüksiyon anındaki hücre × pozitif oran) / hacim(mL)
-   Pozitif oran yalnız doğrusal bölgede (<%20) güvenilir: üstünde bir
-   hücreye birden çok partikül düşer ve TU sayısı eksik çıkar.
-   ================================================================== */
-function gvs(id){ var e=$(id); return e?e.value:''; }
