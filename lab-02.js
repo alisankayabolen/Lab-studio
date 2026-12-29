@@ -1,4 +1,15 @@
 
+
+/* ==================================================================
+   PROTOKOLLER
+   Her kayıt kaynağını ve lisansını taşır: hangisinin nereden geldiği
+   ve yeniden dağıtılabilir olup olmadığı kartın üstünde yazar.
+   ================================================================== */
+var PCATS=[['dna','DNA / RNA'],['clone','Klonlama'],['cell','Hücre kültürü'],
+           ['virus','Virüs'],['ev','EV / eksozom'],['prot','Protein'],
+           ['qpcr','qPCR'],['assay','Ölçüm / raportör'],['other','Diğer']];
+function catName(k){ for(var i=0;i<PCATS.length;i++) if(PCATS[i][0]===k) return T(PCATS[i][1]);
+                     return T('Diğer'); }
 /* lisans etiketleri: ne kadar serbest olduğu bir bakışta görünsün */
 var LICS={
   method:{t:'standart yöntem',c:'ok',
@@ -1032,28 +1043,4 @@ function calcAbx(){
   }
   o.innerHTML=h+'<div class="note sm">'+
     T('Memeli seçim derişimleri hücre hattına göre çok değişir — her yeni hat için öldürme eğrisi çıkarın.')+'</div>';
-}
-function calcGel(){
-  var lo=gv('gmin'), hi=gv('gmax'), vol=gv('gvol'), o=$('gout'); if(!o)return;
-  if(!lo||!hi||hi<lo){ o.innerHTML='<div class="note">'+T('En büyük bant en küçükten büyük olmalı.')+'</div>'; return; }
-  /* istenen aralığın log-orta noktasına en yakın jel; tam kapsayanlar önce */
-  var best=null, reqMid=Math.sqrt(lo*hi);
-  AGAR.forEach(function(a){
-    var cov=(lo>=a[1]&&hi<=a[2])?1:0;
-    if(!cov&&!(hi>=a[1]&&lo<=a[2])) return;
-    var d=Math.abs(Math.log(Math.sqrt(a[1]*a[2])/reqMid));
-    var sc=cov*100-d;
-    if(!best||sc>best.sc) best={a:a,sc:sc,cov:cov};
-  });
-  if(!best){ o.innerHTML='<div class="note warn">'+
-    T('Bu aralığı tek jelde ayırmak zor — iki ayrı jel ya da gradyan düşünün.')+'</div>'; return; }
-  var pct=best.a[0];
-  var h=kvr(T('Agaroz'),'<b>'+String(pct).replace('.',LANG==='en'?'.':',')+' %</b> — '+
-        T('ayrım aralığı')+' '+num(best.a[1])+'–'+num(best.a[2])+' bp',0);
-  if(best.cov<2) h+='<div class="note warn">'+T('Aralığınız bu yüzdenin dışına taşıyor; uçtaki bantlar iyi ayrışmayabilir.')+'</div>';
-  if(vol){
-    h+=kvr(T('Agaroz tartısı'),(pct/100*vol).toFixed(2)+' g '+T('içinde')+' '+num(vol)+' mL 1× TAE',1);
-    h+=kvr(T('Boya'),T('jel kalıba dökülmeden önce, 50–60 °C\'de ekleyin'));
-  }
-  o.innerHTML=h;
 }
